@@ -298,6 +298,7 @@ public class DataInitializer implements ApplicationRunner {
             {"patrol", "desktop", "巡检日报", "🛡️", "#/patrol", "140", "1", "0"},
             {"loginLog", "desktop", "登录日志", "📜", "#/loginLog", "145", "0", "0"},
             {"menuManage", "desktop", "菜单管理", "🧩", "#/menuManage", "150", "1", "1"},
+            {"appVersion", "desktop", "版本控制", "📦", "#/appVersion", "141", "1", "0"},
             /* message/group 原为底部 tab（hashUrl 空），V4.0 工作台改版后移入工作台网格（存量库走 V31） */
             {"message", "h5", "留言板", "💬", "#/message", "15", "0", "1"},
             {"group", "h5", "群聊", "👥", "#/group", "25", "0", "1"},

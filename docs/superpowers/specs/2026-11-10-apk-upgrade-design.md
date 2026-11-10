@@ -29,8 +29,8 @@
 
 1. **版本号来源**：解析上传的 APK 二进制（AndroidManifest.xml AXML 格式，纯 Java ~100 行解析器，
    无外部依赖）读出真实 versionCode/versionName —— 用户选定方案 A，拒绝服务端自增（与包内容可能不符）。
-2. **检查触发点**：H5 全局 `ajaxSuccess`（覆盖所有请求）+ 原生 `onCreate` 冷启动各查一次。
-   不用原生拦截请求（WebView 流量混合、拿不到登录态，不可行）。
+2. **检查触发点**（2026-11-10 与 chenzhen 复议后确定）：纯原生——`onCreate` 冷启动 + `onResume` 回前台各查一次。
+   不做 H5 ajaxSuccess 轮询与 JS 桥转发（页面切换/离线兜底会漏检，原生检查时机覆盖所有使用场景）。
 3. **下载安装**：原生 DownloadManager + FileProvider。不用 JS base64 桥（大文件爆内存）。
 4. **强制升级交互**：原生 AlertDialog 无取消按钮、返回键无效；取消 = `finishAffinity()` 退出。
    非强制对话框可忽略，勾选「本版本不再提示」记 localStorage。
@@ -86,29 +86,23 @@ CREATE TABLE IF NOT EXISTS `app_version` (
 zip 条目 `AndroidManifest.xml` → AXML 二进制解析 versionCode/versionName。
 解析失败抛业务异常 → 上传接口返回错误，不入库。
 
-## 安卓端（MainActivity.kt）
+## 安卓端（UpdateChecker.kt，原生自查）
 
 - `AndroidManifest.xml`：新增 `REQUEST_INSTALL_PACKAGES` 权限、`FileProvider` 声明 + `file_paths.xml`。
-- `WxydNative` JS 桥新增方法：
-  - `reportVersion(code, name)`：H5 启动后上报（从服务器 check 接口响应对照用）
-  - `checkUpdate(json)`：H5 把 check 响应转发给原生
-- 原生逻辑（`UpdateManager.kt` 新文件）：
-  - 冷启动（onCreate）：延迟 2s 调 `app/version/check?code={BuildConfig.VERSION_CODE}`（需登录态，401 则跳过等 H5 触发）
-  - 收到 checkUpdate：比对后弹 AlertDialog；强制 = setCancelable(false) + OnKeyListener 拦返回键，「立即升级」→ DownloadManager 下载（md5 校验）→ 安装；「退出应用」→ finishAffinity()
+- `UpdateChecker.kt`（新文件，与 MainActivity 同包）：
+  - 触发点：`onCreate` 冷启动 + `onResume` 回前台（2026-11-10 确定放弃 H5 ajaxSuccess 轮询）。
+  - 用 `CookieManager.getInstance().getCookie(START_URL)` 取 JSESSIONID（与 WebView 同一登录态），
+    调 `app/version/check?code={BuildConfig.VERSION_CODE}`；未登录/请求失败静默跳过（下次触发再查）。
+  - 收到响应：比对后弹 AlertDialog；强制 = setCancelable(false) + OnKeyListener 拦返回键，
+    「立即升级」→ DownloadManager 下载（md5 校验）→ 安装；按返回键 = finishAffinity() 退出。
   - 非强制：「稍后」关闭；「立即升级」同样下载安装。「本版本不再提示」记**原生 SharedPreferences**
-    （key = 被忽略的 versionCode，由 H5 经 JS 桥 `ignoreUpdate(code)` 写入，原生冷启动与 H5 检查共用同一份，
-    保证忽略后冷启动不再弹）
+    （key = 被忽略的 versionCode，原生直接写入；onResume 检查前先查该 key，已忽略的版本不弹）。
 - 下载完成后（DownloadManager 广播）→ FileProvider `content://` + `ACTION_VIEW` 安装。
 - `BuildConfig` 需 buildFeatures { buildConfig = true }（AGP 8 默认关闭）。
 
-## H5 端（h5.js）
+## H5 端
 
-- `H5State.appVersion`：启动时若 `window.WxydNative` 存在，注入读取当前 versionCode（原生
-  `evaluateJavascript` 回传，或 JS 桥同步方法 `getVersionCode()`）。
-- 全局 `ajaxSuccess`：每 N 次成功响应（节流：每 10 次或每 60s）调一次 `app/version/check`；
-  响应 body 非空 → `WxydNative.checkUpdate(JSON.stringify(body))`。
-- 强制升级态 `H5State.forceUpdating = true`：`api()` 入口直接 reject，不再发业务请求。
-- 纯浏览器（无 WxydNative）：check 命中时页面顶部显示提示条 + 跳转 downloadUrl（仅提示，不自动装）。
+- 不改。升级检查全在原生层；纯浏览器打开 H5 不做升级提示（非 App 环境无安装语义）。
 
 ## PC 端（index.html + index.js，desktop 平台）
 
@@ -123,7 +117,7 @@ zip 条目 `AndroidManifest.xml` → AXML 二进制解析 versionCode/versionNam
 - [ ] V33 SQL（表 + menu_item 种子）按序号执行
 - [ ] ApkMetaParser 对当前 release APK 解析出 3 / 0.2.1
 - [ ] 上传后 `/apps/shareFile/apk/0.2.1/` 存在且下载接口可拉回相同 md5
-- [ ] 安卓冷启动 check → 弹窗（非强制）；强制包弹窗无取消、退出可用
+- [ ] 安卓冷启动 + onResume check → 弹窗（非强制）；强制包弹窗无取消、退出可用；「不再提示」后 onResume 不再弹
 - [ ] 下载安装链路真机可用（未知来源权限授予）
 - [ ] 同 code 仅最新版可覆盖、老版本 code 上传被拒、更小 code 上传被拒
 - [ ] PC 列表/删除正常，非超管看不到「版本控制」菜单

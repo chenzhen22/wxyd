@@ -128,7 +128,7 @@ public class AppVersionController {
             AppVersion v = new AppVersion();
             v.setVersionCode(meta.versionCode);
             v.setVersionName(meta.versionName);
-            v.setForce(force != null && force == 1 ? 1 : 0);
+            v.setForceFlag(force != null && force == 1 ? 1 : 0);
             v.setApkPath(target.getAbsolutePath());
             v.setFileSize(target.length());
             v.setMd5(md5);
@@ -160,6 +160,36 @@ public class AppVersionController {
                 log.warn("临时文件清理失败: {}", tmp.getAbsolutePath());
             }
         }
+    }
+
+    /**
+     * 版本检查（登录态）：安卓/H5 携带当前 versionCode 轮询。
+     * code >= 最新 → body=null（无需升级）；否则返回最新版 {versionCode,versionName,force,downloadUrl,md5}。
+     * downloadUrl 为带 context-path 的相对路径，调用方拼 origin。
+     */
+    @GetMapping("check")
+    public Result check(@RequestParam("code") Integer code) {
+        Result result = Result.getInstance();
+        if (code == null) {
+            result.setErrorCode("000004");
+            result.setErrorMsg("缺少 code 参数");
+            return result;
+        }
+        AppVersion latest = appVersionMapper.selectLatest();
+        if (latest == null || code >= latest.getVersionCode()) {
+            result.setBody(null);
+            return result;
+        }
+        Map<String, Object> body = new HashMap<>(8);
+        body.put("versionCode", latest.getVersionCode());
+        body.put("versionName", latest.getVersionName());
+        body.put("force", latest.getForceFlag());
+        body.put("downloadUrl", "/api/apk/download/" + latest.getVersionName());
+        body.put("md5", latest.getMd5());
+        body.put("remark", latest.getRemark());
+        body.put("fileSize", latest.getFileSize());
+        result.setBody(body);
+        return result;
     }
 
     /** 版本列表（管理员可见全部；普通登录用户也可列表但通常菜单不可见） */

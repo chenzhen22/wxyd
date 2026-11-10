@@ -4,14 +4,14 @@ import lombok.Data;
 
 /**
  * 安卓 APK 版本记录（app_version 表）。
- * force 用 force_flag 列名（force 为 MySQL 关键字），属性名保持 force。
+ * 列名 force_flag（force 为 MySQL 关键字），属性 forceFlag。
  */
 @Data
 public class AppVersion {
     private Long id;
     private Integer versionCode;
     private String versionName;
-    private Integer force;
+    private Integer forceFlag;
     private String apkPath;
     private Long fileSize;
     private String md5;

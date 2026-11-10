@@ -156,6 +156,10 @@ $(function () {
         if (target === "batchTask" && window.BatchTask) {
             BatchTask.init();
         }
+        // APK 版本控制模块懒加载（仅管理员）
+        if (target === "appVersion" && window.AppVersion) {
+            AppVersion.init();
+        }
         // 菜单管理模块懒加载（仅管理员）
         if (target === "menuManage" && window.MenuManage) {
             MenuManage.mount($("#menuManageBody")[0]);

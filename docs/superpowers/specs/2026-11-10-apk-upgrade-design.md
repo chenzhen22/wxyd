@@ -114,15 +114,18 @@ zip 条目 `AndroidManifest.xml` → AXML 二进制解析 versionCode/versionNam
 
 ## 检查清单
 
-- [ ] V33 SQL（表 + menu_item 种子）按序号执行
-- [ ] ApkMetaParser 对当前 release APK 解析出 3 / 0.2.1
-- [ ] 上传后 `/apps/shareFile/apk/0.2.1/` 存在且下载接口可拉回相同 md5
-- [ ] 安卓冷启动 + onResume check → 弹窗（非强制）；强制包弹窗无取消、退出可用；「不再提示」后 onResume 不再弹
-- [ ] 下载安装链路真机可用（未知来源权限授予）
-- [ ] 同 code 仅最新版可覆盖、老版本 code 上传被拒、更小 code 上传被拒
+- [x] V33 SQL（表 + menu_item 种子）按序号执行（部署实例日志无表缺失错误）
+- [x] ApkMetaParser 对当前 release APK 解析出 3 / 0.2.1（提交 7b09d49）
+- [ ] 上传后 `/apps/shareFile/apk/{versionName}/` 存在且下载接口可拉回相同 md5 —— **待用户操作**：
+      旧 jar（AS force 别名 bug，提交 ba99d7d 引入、975907c 修复）时期上传失败未入库，
+      需在新 jar 上用 PC「版本控制」页重新上传后验证
+- [ ] 安卓冷启动 + onResume check → 弹窗（非强制）；强制包弹窗无取消、退出可用；「不再提示」后 onResume 不再弹 —— 待真机冒烟
+- [ ] 下载安装链路真机可用（未知来源权限授予）—— 待真机冒烟
+- [ ] 同 code 仅最新版可覆盖、老版本 code 上传被拒、更小 code 上传被拒 —— 待重新上传后验证
 - [ ] PC 列表/删除正常，非超管看不到「版本控制」菜单
-- [ ] 文档：本文档随代码一并提交，末尾版本号更新
+- [x] 文档：本文档随代码一并提交，末尾版本号更新
 
 ## 版本
 
-- 代码版本：V4.0 分支（对应提交后补记）
+- 代码版本：V4.0 分支，服务端 ba99d7d/7b09d49/975907c/d58c231，安卓端 5f63104（UpdateChecker）
+- 遗留：PC 重新上传 APK + 安卓真机冒烟（用例见 docs/superpowers/plans/2026-11-10-apk-upgrade.md Task 2 Step 7 / Task 3）

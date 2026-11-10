@@ -125,6 +125,9 @@ class MainActivity : Activity() {
         }
         if (savedInstanceState != null) webView.restoreState(savedInstanceState)
         else loadUrlFresh(START_URL)
+
+        // 升级检查：冷启动查一次；回前台再查（onResume，见下）
+        UpdateChecker.check(this)
     }
 
     /** 强制绕过缓存加载（每次启动/下拉刷新都向服务器校验新鲜度，保证 H5 更新即时可见）。 */
@@ -160,6 +163,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         webView.onResume()
+        UpdateChecker.check(this)   // 回前台再查一次新版本
     }
 
     override fun onBackPressed() {

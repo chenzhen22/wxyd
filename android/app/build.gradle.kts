@@ -11,8 +11,8 @@ android {
         applicationId = "com.cyz.wxyd"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
     }
 
     buildTypes {
@@ -22,6 +22,21 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("wxyd-release.jks")
+            storePassword = "wxyd2026"
+            keyAlias = "wxyd"
+            keyPassword = "wxyd2026"
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

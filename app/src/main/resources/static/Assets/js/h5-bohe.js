@@ -60,6 +60,25 @@
         return api({ url: url, type: 'POST', contentType: 'application/json', data: JSON.stringify(obj) });
     }
 
+    /* ---------------- 服务端账单本地缓存（离线看历史账单） ----------------
+       联网拉到账单后按 key 存 localStorage；离线时读缓存渲染 + 并入待同步队列 */
+    var BH_CACHE_KEY = 'wxyd-bohe-billcache';
+    function loadBillCache() {
+        try { return JSON.parse(localStorage.getItem(BH_CACHE_KEY) || '{}'); } catch (e) { return {}; }
+    }
+    function cacheBills(key, bills) {
+        if (!bills || !bills.length) return;
+        try {
+            var c = loadBillCache();
+            c[key] = bills;
+            localStorage.setItem(BH_CACHE_KEY, JSON.stringify(c));
+        } catch (e) { /* 存储满/不可用：忽略，离线兜底降级为仅队列 */ }
+    }
+    function cachedBills(key) {
+        var b = loadBillCache()[key];
+        return b || [];
+    }
+
     /* ---------------- 薄荷账主页（照小程序 pages/bills 布局） ---------------- */
 
     var boheAnchor = null; /* yyyy-MM-01 */
@@ -104,15 +123,35 @@
 
         api({ url: 'bohe/bill/list?month=' + month + viewingParams(), type: 'GET' })
             .done(function (br) {
-                if (br.errorCode !== '000000') { $('#bhBillList').html('<div class="bh-empty">' + esc(br.errorMsg || '获取账单失败') + '</div>'); return; }
-                renderBillList(br.body && br.body.bills || []);
+                if (br.errorCode !== '000000') {
+                    /* 会话失效等业务失败：不激活离线态，仅已处于离线时才本地兜底 */
+                    if (H5Offline.active && !viewer) { renderBillList(cachedBills(month)); return; }
+                    $('#bhBillList').html('<div class="bh-empty">' + esc(br.errorMsg || '获取账单失败') + '</div>'); return;
+                }
+                var bills = br.body && br.body.bills || [];
+                cacheBills(month, bills); /* 联网成功：缓存供离线查看 */
+                renderBillList(bills);
             })
-            .fail(function () { $('#bhBillList').html('<div class="bh-empty">网络错误</div>'); });
+            .fail(function (jqXHR) {
+                /* 网络层失败（status 0）：激活离线态，缓存+待同步队列兜底渲染 */
+                if (markOfflineIfDown(jqXHR) && !viewer) { renderBillList(cachedBills(month)); return; }
+                $('#bhBillList').html('<div class="bh-empty">网络错误</div>');
+            });
     }
 
-    /* 按日分组渲染（dateLabel: 今天/昨天/M月D日 + 每日合计），照小程序 groups 结构 */
+    /* 按日分组渲染（dateLabel: 今天/昨天/M月D日 + 每日合计），照小程序 groups 结构
+       离线模式：本地待同步队列的账单按日期并入分组（带「待同步」角标），计入总额 */
     function renderBillList(bills) {
         var viewer = isViewerMode();
+        /* 非查看模式下合并本地待同步账单（只看自己时的离线记账） */
+        if (!viewer) {
+            var cur = curMonth();
+            pendingBills().forEach(function (p) {
+                if (String(p.date || '').substring(0, 7) !== cur) return;
+                bills.push({ id: p.localId, amount: p.amount, category: p.category,
+                    note: p.note, billDate: p.date, pending: true });
+            });
+        }
         var total = 0;
         var map = {}, order = [];
         var today = todayStr(), yesterday = (function () {
@@ -146,16 +185,17 @@
                 '<div class="bh-card bh-grp">';
             g.items.forEach(function (b) {
                 var cat = boheCat(b.category);
-                /* 查看他人：只读，无编辑/删除按钮层（也不响应左滑） */
+                /* 查看他人：只读，无编辑/删除按钮层（也不响应左滑）；待同步行同样只读 */
+                var ro = viewer || b.pending;
                 html += '<div class="bh-swipe" data-bill-id="' + esc(b.id) + '">' +
-                    (viewer ? '' :
+                    (ro ? '' :
                         '<div class="bh-acts">' +
                         '<div class="bh-act bh-act-edit" data-act-edit="' + esc(b.id) + '">编辑</div>' +
                         '<div class="bh-act bh-act-del" data-del-id="' + esc(b.id) + '">删除</div>' +
                         '</div>') +
                     '<div class="bh-row bh-trans">' +
                     '<div class="bh-ico">' + cat.icon + '</div>' +
-                    '<div class="bh-mid"><div class="bh-title">' + esc(b.note || cat.label) + '</div>' +
+                    '<div class="bh-mid"><div class="bh-title">' + esc(b.note || cat.label) + (b.pending ? ' <span style="font-size:11px;color:var(--bh-accent)">· 待同步</span>' : '') + '</div>' +
                     '<div class="bh-sub">' + cat.label + '</div></div>' +
                     '<div class="bh-amt">-' + boheYuan(b.amount) + '</div>' +
                     '</div></div>';
@@ -274,6 +314,13 @@
             postFlat('bohe/bill/save', body).done(function (res) {
                 if (res.errorCode === '000000') { toast(edit ? '已保存' : '已记一笔'); closeSheet(); renderBohe($page); }
                 else toast(res.errorMsg || '记账失败');
+            }).fail(function () {
+                /* 离线/网络失败：新账单入本地队列，恢复网络后自动同步（编辑模式不支持离线） */
+                if (edit) { toast('网络不可用，离线暂不支持编辑'); return; }
+                var item = queueBill(body);
+                toast('已离线记账，恢复网络后自动同步');
+                closeSheet();
+                renderBohe($page);
             });
         });
     }
@@ -389,33 +436,93 @@
         loadStats($page);
     }
 
+    /* 离线模式统计兜底：服务端拉不到数据时，用「缓存的服务端账单 + 本地待同步队列」
+       在前端算总额/分类/趋势（无环比——环比需上月服务端数据，离线拿不到）。
+       缓存 key 与账单页一致（yyyy-MM，仅缓存过才能离线看）。viewer 不支持。 */
+    function localPeriodBills() {
+        var pv = periodValue();
+        var seen = {}, bills = [];
+        /* 缓存的服务端账单优先；队列按 localId 去重合并 */
+        cachedBills(statsPeriod === 'day' ? pv.substring(0, 10) : pv).concat(
+            pendingBills().map(function (p) {
+                return { id: p.localId, amount: p.amount, category: p.category, note: p.note, billDate: p.date, pending: true };
+            })
+        ).forEach(function (b) {
+            var k = String(b.id || '') + '|' + String(b.billDate || '') + '|' + b.amount;
+            if (seen[k]) return;
+            seen[k] = true;
+            bills.push(b);
+        });
+        return bills.filter(function (b) {
+            var d = String(b.billDate || '');
+            var hit = statsPeriod === 'day' ? d.substring(0, 10) === pv
+                : statsPeriod === 'year' ? d.substring(0, 4) === pv
+                : d.substring(0, 7) === pv;
+            return hit;
+        });
+    }
+    function renderLocalStats($page) {
+        var bills = localPeriodBills();
+        var total = 0, cMap = {};
+        bills.forEach(function (b) {
+            total += Number(b.amount || 0);
+            cMap[b.category] = (cMap[b.category] || 0) + Number(b.amount || 0);
+        });
+        var cats = Object.keys(cMap).map(function (k) { return { category: k, total: cMap[k] }; });
+        $('#bhStatsTotal').text('¥ ' + boheYuan(total));
+        $('#bhStatsCount').text('共 ' + bills.length + ' 笔');
+        renderRing(cats, total);
+        renderTrend(bills);
+        $('#bhInsight').empty();
+    }
+
     function loadStats($page) {
         var v = viewingParams();
+        /* 已处于离线态才提前走本地兜底；否则先正常发请求，失败时再判定激活 */
+        var offline = H5Offline.active && !isViewerMode();
         var base = 'bohe/stats?month=' + periodValue() + '&period=' + statsPeriod + v;
         var calls = [api({ url: base, type: 'GET' })];
-        /* 环比洞察：仅月视图（看他人同样显示，数据来自对方 stats 接口） */
-        if (statsPeriod === 'month') {
+        /* 环比洞察：仅月视图（看他人同样显示，数据来自对方 stats 接口）；离线跳过 */
+        if (statsPeriod === 'month' && !offline) {
             calls.push(api({ url: 'bohe/stats?month=' + shiftMonth(statsAnchor, -1).substring(0, 7) + '&period=month', type: 'GET' }));
         }
         $.when.apply($, calls).done(function (r1, r2) {
             var r = r1[0] || r1;
             if (r.errorCode !== '000000') {
+                if (offline) { renderLocalStats($page); return; }
                 $('#bhRingWrap').html('<div class="bh-muted bh-empty">' + esc(r.errorMsg || '获取统计失败') + '</div>');
                 return;
             }
             var total = Number(r.body && r.body.total || 0);
             var cats = (r.body && r.body.byCategory) || [];
             $('#bhStatsTotal').text('¥ ' + boheYuan(total));
-            /* count 后端未返回：按分类行不可靠 → 用账单列表补（月/年都拉当期账单计数；日=明细即账单） */
-            api({ url: 'bohe/bill/list?month=' + periodValue() + '&period=' + statsPeriod + v, type: 'GET' })
-                .done(function (br) {
-                    var bills = (br.errorCode === '000000' && br.body && br.body.bills) || [];
-                    $('#bhStatsCount').text('共 ' + bills.length + ' 笔');
-                    renderTrend(bills);
+            /* count 后端未返回：按分类行不可靠 → 用账单列表补（月/年都拉当期账单计数；日=明细即账单）；离线用本地队列 */
+            if (offline) {
+                var lb = localPeriodBills();
+                $('#bhStatsCount').text('共 ' + lb.length + ' 笔');
+                renderTrend(lb);
+            } else {
+                api({ url: 'bohe/bill/list?month=' + periodValue() + '&period=' + statsPeriod + v, type: 'GET' })
+                    .done(function (br) {
+                        var bills = (br.errorCode === '000000' && br.body && br.body.bills) || [];
+                        $('#bhStatsCount').text('共 ' + bills.length + ' 笔');
+                        renderTrend(bills);
+                    });
+            }
+            /* 离线时把本地待同步账单计入总额/分类 */
+            if (offline) {
+                var lt = 0, lcMap = {};
+                localPeriodBills().forEach(function (b) {
+                    lt += Number(b.amount || 0);
+                    lcMap[b.category] = (lcMap[b.category] || 0) + Number(b.amount || 0);
                 });
+                total += lt;
+                cats = cats.concat(Object.keys(lcMap).map(function (k) { return { category: k, total: lcMap[k] }; }));
+                $('#bhStatsTotal').text('¥ ' + boheYuan(total));
+            }
             renderRing(cats, total);
             /* 环比 */
-            if (statsPeriod === 'month') {
+            if (statsPeriod === 'month' && !offline) {
                 var pr = r2[0];
                 if (pr && pr.errorCode === '000000' && pr.body) {
                     var ins = computeInsight({ total: total, byCategory: cats }, { total: Number(pr.body.total || 0), byCategory: pr.body.byCategory || [] });
@@ -430,6 +537,8 @@
                 }
             }
         }).fail(function () {
+            /* $.when 任一子请求失败即整体 fail；arguments 含各 jqXHR，取第一个判定网络层失败 */
+            if (markOfflineIfDown(arguments[0]) && !isViewerMode()) { renderLocalStats($page); return; }
             $('#bhRingWrap').html('<div class="bh-muted bh-empty">网络错误</div>');
         });
     }

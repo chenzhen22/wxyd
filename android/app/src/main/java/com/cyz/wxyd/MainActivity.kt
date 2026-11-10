@@ -35,6 +35,8 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    /** 防止缓存兜底重载再次失败时 onReceivedError 无限循环 */
+    private var loadError = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,6 +83,7 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 swipeRefresh.isRefreshing = false
+                loadError = false
                 // 注入滚动上报脚本：监听所有滚动容器，滚到顶上报 true（允许下拉刷新）
                 view.evaluateJavascript(
                     "(function(){var r=function(){" +
@@ -91,6 +94,18 @@ class MainActivity : Activity() {
                             "var w=window.__wxydScrollTimer;if(w)clearInterval(w);" +
                             "window.__wxydScrollTimer=setInterval(r,120);" +
                             "document.addEventListener('scroll',r,true);})();", null)
+            }
+
+            override fun onReceivedError(view: WebView, req: WebResourceRequest?, err: android.webkit.WebResourceError?) {
+                // 主框架加载失败（离线时下拉刷新/冷启动拿不到 h5.html）：兜底改走缓存，
+                // 避免停在系统错误页「网页无法打开」——缓存里通常是上次成功加载的页面，
+                // H5 内部有离线模式（localStorage 快照 + 薄荷账本地记账）可正常使用。
+                if (req != null && req.isForMainFrame && !loadError) {
+                    loadError = true
+                    view.settings.cacheMode = android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK
+                    view.reload()
+                    view.postDelayed({ view.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT }, 1500)
+                }
             }
         }
         webView.webChromeClient = object : WebChromeClient() {

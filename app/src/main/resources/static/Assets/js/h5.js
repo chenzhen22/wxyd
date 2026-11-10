@@ -176,7 +176,20 @@ function doLogin() {
     loading(true);
     postJSON('login', { username: u, password: p }).done(function (res) {
         loading(false);
-        if (res.errorCode === '000000') { hideLogin(); bootstrap(); }
+        if (res.errorCode === '000000') {
+            /* 登录成功：存档用户信息供离线登录（明文仅 username/role，无敏感凭据；
+               密码不落盘，离线登录只是跳过 user/info 探测，不提供离线验证） */
+            try {
+                localStorage.setItem('wxyd-lastuser', JSON.stringify({
+                    username: res.body.username || u,
+                    displayName: res.body.displayName || '',
+                    isAdmin: !!res.body.isAdmin,
+                    userId: res.body.id || null,
+                    theme: res.body.theme || ''
+                }));
+            } catch (e) {}
+            hideLogin(); bootstrap();
+        }
         else $('#h5LoginErr').text(res.errorMsg || '登录失败');
     }).fail(function () {
         loading(false);
@@ -234,13 +247,158 @@ function bootstrap() {
             });
         } else if (getShareWelfareId()) {
             enterGuestShare();
+        } else if (enterOfflineIfCached()) {
+            /* 网络不可达但有上次登录存档 → 离线会话（仅薄荷账可用，记账入本地队列） */
         } else showLogin();
+    }).fail(function () {
+        /* user/info 请求本身失败（启动即断网）：有存档进离线会话，否则弹登录 */
+        if (!enterOfflineIfCached()) showLogin();
     }); /* 401 由全局 ajaxError 统一弹出登录（带分享链接时进访客模式） */
 }
+
+/* ---------------- 离线模式（H5 + 安卓 WebView 通用） ----------------
+   - localStorage 'wxyd-lastuser'：上次登录成功的用户快照（登录成功时写入）
+   - 启动时 user/info 网络失败且有存档 → 离线会话：放行页面但仅薄荷账可操作，
+     其余模块数据接口都会失败，页面自然显示错误提示
+   - 联网恢复后（任意请求成功）自动退出离线态并同步待同步账单 */
+var H5Offline = { active: false, pendingKey: 'wxyd-bohe-pending', synced: false };
+
+function enterOfflineIfCached() {
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem('wxyd-lastuser') || 'null'); } catch (e) {}
+    if (!saved || !saved.username) return false;
+    H5Offline.active = true;
+    H5State.userId = saved.userId;
+    H5State.username = saved.username;
+    H5State.displayName = saved.displayName || '';
+    H5State.isAdmin = !!saved.isAdmin;
+    if (saved.theme) applyTheme(saved.theme);
+    hideLogin();
+    toast('离线模式：仅薄荷账可记账，恢复网络后自动同步');
+    goPage(currentHashKey() === 'bohe' || !currentHashKey() ? 'bohe' : 'home');
+    if (currentHashKey() !== 'bohe') goPage('bohe');
+    registerOnlineSync();
+    return true;
+}
+
+/** 联网恢复：退出离线态 + 同步本地待同步账单（幂等，多次触发只跑一轮） */
+function registerOnlineSync() {
+    $(window).on('online offline', function () {
+        if (navigator.onLine && H5Offline.active) trySyncPending();
+    });
+}
+
+/**
+ * 请求失败时的离线判定：覆盖「启动即断网」和「登录后中途断网」两种场景。
+ * 不依赖 navigator.onLine（WebView/真机上不可靠，WiFi 下服务器不可达时仍报 true）——
+ * 请求本身就是探测：网络层失败时 jQuery 的 jqXHR.status === 0；业务层失败
+ * （errorCode !== 000000）说明会话还在但服务端异常，同样放离线兜底。
+ * 联网恢复由 ajaxSuccess 全局探测（status>0 才会触发），不依赖 online 事件。
+ */
+function markOfflineIfDown(jqXHR) {
+    if (H5Offline.active) return true;
+    if (!H5State.username) return false;
+    var netDown = !jqXHR /* 业务失败（errorCode 分支调用） */ || jqXHR.status === 0;
+    if (netDown) {
+        H5Offline.active = true;
+        toast('离线模式：仅薄荷账可记账，恢复网络后自动同步');
+        registerOnlineSync();
+    }
+    return H5Offline.active;
+}
+
+function pendingBills() {
+    try { return JSON.parse(localStorage.getItem(H5Offline.pendingKey) || '[]'); } catch (e) { return []; }
+}
+function savePendingBills(list) {
+    try { localStorage.setItem(H5Offline.pendingKey, JSON.stringify(list)); } catch (e) {}
+    updatePendingBadge();
+}
+
+/** 账单入队：负数临时 id，同步成功后用服务端返回的真实 id 替换 */
+function queueBill(entry) {
+    var list = pendingBills();
+    entry.localId = 'L' + Date.now() + Math.floor(Math.random() * 1000);
+    entry.pending = true;
+    list.push(entry);
+    savePendingBills(list);
+    return entry;
+}
+
+/** 批量同步待同步账单：逐条 bohe/bill/save（无 id=新增），成功即出队 */
+function trySyncPending() {
+    var list = pendingBills();
+    if (!list.length) { updatePendingBadge(); return; }
+    if (H5Offline.synced) return;
+    H5Offline.synced = true;
+    var next = function () {
+        var cur = pendingBills();
+        if (!cur.length) {
+            H5Offline.synced = false;
+            updatePendingBadge();
+            toast('离线账单已全部同步');
+            if (H5State.currentPage === 'bohe' && window.H5Modules.bohe) window.H5Modules.bohe($('#page-bohe'));
+            return;
+        }
+        var item = cur[0];
+        var body = { amount: item.amount, category: item.category, note: item.note, date: item.date };
+        api({ url: 'bohe/bill/save', type: 'POST', contentType: 'application/json', data: JSON.stringify(body) })
+            .done(function (res) {
+                if (res.errorCode === '000000') {
+                    var rest = pendingBills().filter(function (x) { return x.localId !== item.localId; });
+                    savePendingBills(rest);
+                } else {
+                    /* 业务失败（金额无效等）：丢弃避免死循环，保留到 localStorage 会永远卡住 */
+                    var rest2 = pendingBills().filter(function (x) { return x.localId !== item.localId; });
+                    savePendingBills(rest2);
+                    toast('同步失败已跳过：' + (res.errorMsg || '未知错误'));
+                }
+                H5Offline.synced = false;
+                next();
+            })
+            .fail(function () {
+                H5Offline.synced = false;
+                updatePendingBadge(); /* 网络仍不通：保留队列，等下次联网触发 */
+            });
+    };
+    next();
+}
+
+/** 待同步角标：薄荷账 tab 上显示队列数（0 不显示） */
+function updatePendingBadge() {
+    var n = pendingBills().length;
+    var $tab = $('#h5Tabbar .h5-tab[data-target="bohe"] .h5-tab-ico');
+    if (!$tab.length) return;
+    $tab.text(n > 0 ? '💰·' + n : '💰');
+}
+
+/** 全局成功探测：离线态下任意请求成功 → 会话恢复，退出离线 */
+$(document).ajaxSuccess(function () {
+    if (H5Offline.active) {
+        H5Offline.active = false;
+        toast('网络已恢复');
+        trySyncPending();
+        /* 拉最新会话信息（user/info 可能已变化） */
+        api({ url: 'user/info', type: 'GET' }).done(function (res) {
+            if (res.errorCode === '000000' && res.body) {
+                H5State.userId = res.body.id || null;
+                H5State.username = res.body.username || '';
+                H5State.displayName = (res.body.displayName || '').trim();
+                H5State.isAdmin = !!res.body.isAdmin;
+            }
+        });
+    } else {
+        /* 非离线态下也顺手同步（如登录后遗留队列） */
+        if (window.H5Modules && window.H5Modules.bohe) trySyncPending();
+    }
+});
 
 function doLogout() {
     api({ url: 'logout', type: 'POST' }).always(function () {
         H5State.username = ''; H5State.isAdmin = false;
+        H5Offline.active = false;
+        try { localStorage.removeItem('wxyd-lastuser'); } catch (e) {}
+        /* 待同步账单队列保留（换账号登录后联网自动补同步） */
         showLogin();
     });
 }

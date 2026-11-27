@@ -110,47 +110,106 @@ object UpdateChecker {
 
     private fun startDownload(activity: Activity, versionName: String, downloadUrl: String, md5: String) {
         downloading = true
+        NativeUpdateState.downloadProgress = 0
+        NativeUpdateState.downloadingVersion = versionName
         val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val req = DownloadManager.Request(Uri.parse(ORIGIN + downloadUrl)).apply {
             setTitle("小泽助手 $versionName")
             setMimeType("application/vnd.android.package-archive")
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+            // 进度已在 H5 页内展示，通知栏只保留完成后的安装提示，避免重复
+            setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
+            // 显式允许 Wi-Fi + 移动数据：部分 ROM 默认策略下任务会 PAUSED 等待特定网络类型，
+            // 表现为进度永远 0%（COLUMN_REASON=1004 等待 Wi-Fi）
+            setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE)
             setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, "wxyd-$versionName.apk")
         }
         val downloadId = try { dm.enqueue(req) } catch (e: Exception) { downloading = false; return }
+        Toast.makeText(activity, "开始下载 v$versionName，可在通知栏查看进度", Toast.LENGTH_SHORT).show()
 
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != downloadId) return
-                downloading = false
+                handleDownloadFinished(context, dm, downloadId, md5)
                 try { context.unregisterReceiver(this) } catch (_: Exception) {}
-                val q = DownloadManager.Query().setFilterById(downloadId)
-                dm.query(q).use { c ->
-                    if (!c.moveToFirst()) return
-                    when (c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
-                        DownloadManager.STATUS_SUCCESSFUL -> {
-                            val uri = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
-                            val f = File(Uri.parse(uri).path ?: return)
-                            if (md5.isNotEmpty() && md5(f) != md5) {
-                                f.delete()
-                                Toast.makeText(context, "安装包校验失败，已删除", Toast.LENGTH_LONG).show()
-                                return
-                            }
-                            val contentUri = FileProviderBridge.uriForFile(context, f)
-                            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(contentUri, "application/vnd.android.package-archive")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                        }
-                        DownloadManager.STATUS_FAILED -> Toast.makeText(context, "下载失败，请稍后重试", Toast.LENGTH_LONG).show()
-                    }
-                }
             }
         }
-        // minSdk 26：非 exported 广播在 33+ 必须 RECEIVER_NOT_EXPORTED
+        // minSdk 26：非 exported 广播在 33+ 必须 RECEIVER_NOT_EXPORTED。
+        // 但 ACTION_DOWNLOAD_COMPLETE 的发送方是下载提供者（com.android.providers.downloads），
+        // 其 UID 不在系统白名单内，targetSdk 34 + NOT_EXPORTED 会把该广播静默丢弃
+        // （Google issue tracker 已知问题）→ 表现为下载完成但永远不拉起安装器。
+        // 该广播是受保护广播（仅系统/下载提供者可发），用 RECEIVER_EXPORTED 注册是安全的。
         val flags = if (android.os.Build.VERSION.SDK_INT >= 33)
-            Context.RECEIVER_NOT_EXPORTED else 0
+            Context.RECEIVER_EXPORTED else 0
         activity.registerReceiver(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), flags)
+
+        // 兜底轮询 + 进度上报：即使完成广播被系统吞掉也能推进安装流程；
+        // 下载中每 1 秒查一次状态并把百分比写入 NativeUpdateState（H5 我的页经 JS 桥轮询展示）
+        main.postDelayed(object : Runnable {
+            override fun run() {
+                var done = false
+                try {
+                    dm.query(DownloadManager.Query().setFilterById(downloadId)).use { c ->
+                        if (c.moveToFirst()) {
+                            val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                            when (status) {
+                                DownloadManager.STATUS_SUCCESSFUL -> { handleDownloadFinished(activity, dm, downloadId, md5); done = true }
+                                DownloadManager.STATUS_FAILED -> {
+                                    NativeUpdateState.downloadProgress = -1
+                                    NativeUpdateState.downloadingVersion = ""
+                                    downloading = false
+                                    Toast.makeText(activity, "下载失败，请稍后重试", Toast.LENGTH_LONG).show()
+                                    done = true
+                                }
+                                DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED -> {
+                                    val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                                    val got = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                                    if (total > 0) NativeUpdateState.downloadProgress = (got * 100 / total).toInt().coerceIn(0, 100)
+                                    // PAUSED 时把原因透给 H5（负数区展示原因文案），常见 1004=等待 Wi-Fi
+                                    if (status == DownloadManager.STATUS_PAUSED) {
+                                        NativeUpdateState.pausedReason = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                                    } else {
+                                        NativeUpdateState.pausedReason = 0
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+                if (!done) main.postDelayed(this, 1_000)
+            }
+        }, 1_000)
+    }
+
+    /** 已处理完成的 downloadId，防止广播 + 轮询兜底双触发 */
+    @Volatile private var handledId = -1L
+
+    /** 下载完成/失败统一处理（广播与轮询兜底共用，幂等） */
+    private fun handleDownloadFinished(context: Context, dm: DownloadManager, downloadId: Long, md5: String) {
+        if (handledId == downloadId) return
+        handledId = downloadId
+        downloading = false
+        NativeUpdateState.downloadProgress = 100   // 完成态：H5 显示 100% 直至装完重启
+        NativeUpdateState.downloadingVersion = ""
+        dm.query(DownloadManager.Query().setFilterById(downloadId)).use { c ->
+            if (!c.moveToFirst()) return
+            when (c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    val uri = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
+                    val f = File(Uri.parse(uri).path ?: return)
+                    if (md5.isNotEmpty() && md5(f) != md5) {
+                        f.delete()
+                        Toast.makeText(context, "安装包校验失败，已删除", Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    val contentUri = FileProviderBridge.uriForFile(context, f)
+                    context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(contentUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+                DownloadManager.STATUS_FAILED -> Toast.makeText(context, "下载失败，请稍后重试", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /** 64K 分块 MD5，避免大文件整读内存 */

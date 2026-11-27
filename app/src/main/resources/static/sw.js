@@ -6,10 +6,11 @@
  *  - 其余（API、图片代理等一切 /api/ 动态请求）：一律不缓存，直连网络 —— 登录态与实时数据绝不走 SW
  * 注意：SW 仅在 localhost 或 HTTPS 下被浏览器允许注册；注册处已 try-catch 静默降级。
  */
-var CACHE_NAME = 'wxyd-shell-v1';
+var CACHE_NAME = 'wxyd-shell-v2';
 
 var SHELL_ASSETS = [
     'h5.html',
+    'login.html',
     'manifest.json',
     'favicon.png',
     'Assets/js/jquery-3.7.1.min.js',
@@ -58,7 +59,7 @@ self.addEventListener('fetch', function (event) {
                 return resp;
             }).catch(function () {
                 return caches.match(req).then(function (hit) {
-                    return hit || caches.match('h5.html');
+                    return hit || caches.match('login.html') || caches.match('h5.html');
                 });
             })
         );

@@ -11,8 +11,8 @@ android {
         applicationId = "com.cyz.wxyd"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 9
+        versionName = "0.3.5"
     }
 
     buildFeatures {
@@ -41,6 +41,14 @@ android {
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
+            // 包名规范：xiaoze-版本号.apk（用户要求），同时 UpdateChecker 上传/展示也沿用该风格
+            applicationVariants.all {
+                outputs.all {
+                    if (this is com.android.build.gradle.internal.api.BaseVariantOutputImpl) {
+                        outputFileName = "xiaoze-$versionName.apk"
+                    }
+                }
+            }
         }
     }
 

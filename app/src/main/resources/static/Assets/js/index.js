@@ -200,6 +200,22 @@ $(function () {
     $("#btnAddRobot").click(function () {
         $("#robotForm").show();
         $("#robotId").val("");
+        $("#robotName").val("");
+        $("#robotToken").val("");
+        $("#robotSecret").val("");
+        $("#robotFormTitle").text("新增机器人");
+    });
+    $(document).on("click", "#robotTableBody .btn-edit", function () {
+        let id = $(this).data("id");
+        let r = (window.__robotCache || []).find(x => x.id == id);
+        if (!r) return;
+        $("#robotForm").show();
+        $("#robotFormTitle").text("编辑机器人");
+        $("#robotId").val(r.id);
+        $("#robotName").val(r.name || "");
+        $("#robotToken").val(r.accessToken || "");
+        $("#robotSecret").val("");   // 编辑时留空 = 不修改 SECRET
+        $("html,body").animate({scrollTop: $("#robotForm").offset().top - 60}, 200);
     });
     $("#btnSaveRobot").click(function () {
         let body = {name: $("#robotName").val(), accessToken: $("#robotToken").val(), secret: $("#robotSecret").val()};
@@ -414,11 +430,12 @@ function loadRobots() {
     $.get("robot/list", function (res) {
         loading(false);
         let list = res.body || [];
+        window.__robotCache = list;   // 供编辑按钮回填表单
         let html = "";
         for (let i = 0; i < list.length; i++) {
             let r = list[i];
             html += `<tr><td>${i + 1}</td><td>${r.name}</td><td>${(r.accessToken || '').slice(-6)}</td>
-                <td><button class="btn-del" data-id="${r.id}">删除</button></td></tr>`;
+                <td><button class="btn-edit" data-id="${r.id}">编辑</button><button class="btn-del" data-id="${r.id}">删除</button></td></tr>`;
         }
         $("#robotTableBody").html(html);
         let sel = $("#sendRobotSel").html("");

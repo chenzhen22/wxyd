@@ -8,7 +8,7 @@
     <!-- 引入jQuery -->
     <script src="Assets/js/jquery-3.7.1.min.js" type="text/javascript"></script>
     <script src="Assets/js/api-suffix.js?v=1" type="text/javascript"></script>
-    <script src="Assets/js/index.js?v=14" type="text/javascript"></script>
+    <script src="Assets/js/index.js?v=15" type="text/javascript"></script>
     <link href="Assets/css/admin.css?v=20261020" rel="stylesheet" type="text/css">
     <!-- 进入页面前先套用已保存主题，避免闪烁 -->
     <script>
@@ -240,9 +240,10 @@
                 <tbody id="robotTableBody"></tbody>
             </table>
             <div class="cert-card" id="robotForm" style="display:none">
+                <div class="cert-card-tit" id="robotFormTitle">新增机器人</div>
                 <div class="cert-form-row"><label>名称：</label><input id="robotName" type="text"></div>
                 <div class="cert-form-row"><label>ACCESS_TOKEN：</label><input id="robotToken" type="text" style="width:400px"></div>
-                <div class="cert-form-row"><label>SECRET：</label><input id="robotSecret" type="text" style="width:400px"></div>
+                <div class="cert-form-row"><label>SECRET：</label><input id="robotSecret" type="text" style="width:400px" placeholder="编辑时留空则不修改"></div>
                 <div class="cert-btn-group"><button class="btn-main" id="btnSaveRobot">保存</button>
                     <input type="hidden" id="robotId"></div>
             </div>

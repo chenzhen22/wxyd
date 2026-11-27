@@ -30,6 +30,8 @@ class MainActivity : Activity() {
     companion object {
         /** 服务端入口：与 SettingsStore.DEFAULT_BASE_URL 同源的登录页。 */
         const val START_URL = "https://wxyd.us.ci/api/login.html"
+        /** 离线兜底页：SW 缓存壳（h5.html 自带离线模式） */
+        const val H5_URL = "https://wxyd.us.ci/api/h5.html"
     }
 
     private lateinit var webView: WebView
@@ -37,6 +39,9 @@ class MainActivity : Activity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     /** 防止缓存兜底重载再次失败时 onReceivedError 无限循环 */
     private var loadError = false
+    /** 离线态标记：兜底加载触发后禁用下拉刷新（离线时下拉必然再次报错「网页无法打开」），
+        H5 经 JS 桥 setOnline(true)（任意请求恢复成功）重新开启 */
+    private var offlineMode = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,6 +70,24 @@ class MainActivity : Activity() {
             fun onScrollState(atTop: Boolean) {
                 runOnUiThread { swipeRefresh.isEnabled = atTop }
             }
+
+            /** H5 我的页展示当前 App 版本名（如 "0.3.1"） */
+            @android.webkit.JavascriptInterface
+            fun appVersion(): String = BuildConfig.VERSION_NAME
+
+            /** H5 我的页轮询升级下载进度：-1=无下载；0..100=百分比 */
+            @android.webkit.JavascriptInterface
+            fun downloadProgress(): Int = NativeUpdateState.downloadProgress
+
+            /** 下载暂停原因（DownloadManager COLUMN_REASON），0=非暂停态 */
+            @android.webkit.JavascriptInterface
+            fun pausedReason(): Int = NativeUpdateState.pausedReason
+
+            /** H5 联网恢复后上报：重新启用下拉刷新 */
+            @android.webkit.JavascriptInterface
+            fun setOnline(online: Boolean) {
+                if (online) runOnUiThread { offlineMode = false; swipeRefresh.isEnabled = true }
+            }
         }, "WxydNative")
         // 会话 Cookie 持久化：WebView CookieManager 落盘，重启 App 不掉登录态
         CookieManager.getInstance().apply {
@@ -84,6 +107,8 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 swipeRefresh.isRefreshing = false
                 loadError = false
+                // 离线兜底走缓存加载完成后，恢复默认缓存模式（此处恢复而非定时器，避免与兜底加载竞态）
+                view.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
                 // 注入滚动上报脚本：监听所有滚动容器，滚到顶上报 true（允许下拉刷新）
                 view.evaluateJavascript(
                     "(function(){var r=function(){" +
@@ -102,9 +127,16 @@ class MainActivity : Activity() {
                 // H5 内部有离线模式（localStorage 快照 + 薄荷账本地记账）可正常使用。
                 if (req != null && req.isForMainFrame && !loadError) {
                     loadError = true
+                    // 兜底加载 h5.html：SW（sw.js 在 h5.html 注册，scope 覆盖 /api/ 根）缓存壳里
+                    // 有 h5.html/login.html，加载后 H5 自身检测 user/info 失败 → 进离线模式
+                    // （localStorage 快照 + 薄荷账本地记账）。login.html 入口失败时直接跳壳页面，
+                    // 比重试原 URL（no-cache 头离线 revalidate 必失败）可靠。
                     view.settings.cacheMode = android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK
-                    view.reload()
-                    view.postDelayed({ view.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT }, 1500)
+                    view.loadUrl(H5_URL)
+                    // 离线态：禁用下拉刷新（离线下拉 = 重新请求网络 = 必报「网页无法打开」），
+                    // H5 检测联网恢复后经 JS 桥 setOnline(true) 重新开启
+                    offlineMode = true
+                    swipeRefresh.isEnabled = false
                 }
             }
         }
@@ -130,10 +162,12 @@ class MainActivity : Activity() {
         UpdateChecker.check(this)
     }
 
-    /** 强制绕过缓存加载（每次启动/下拉刷新都向服务器校验新鲜度，保证 H5 更新即时可见）。 */
+    /** 强制绕过缓存加载（每次启动/下拉刷新都向服务器校验新鲜度，保证 H5 更新即时可见）。
+     *  注意用 LOAD_NO_CACHE 而非 LOAD_DEFAULT+no-cache 头：LOAD_NO_CACHE 不读缓存但仍会
+     *  把成功响应写入缓存，这样离线兜底 LOAD_CACHE_ELSE_NETWORK 才有内容可用。 */
     private fun loadUrlFresh(url: String) {
         webView.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
-        webView.loadUrl(url, mapOf("Cache-Control" to "no-cache"))
+        webView.loadUrl(url)
     }
 
     /** 下拉刷新：重载当前页并绕过缓存。 */
@@ -164,6 +198,15 @@ class MainActivity : Activity() {
         super.onResume()
         webView.onResume()
         UpdateChecker.check(this)   // 回前台再查一次新版本
+        // 离线态回前台时探测网络：已恢复则重新启用下拉刷新
+        if (offlineMode) {
+            val connected = (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager)
+                .activeNetwork?.let { n ->
+                    (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager)
+                        .getNetworkCapabilities(n)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                } ?: false
+            if (connected) { offlineMode = false; swipeRefresh.isEnabled = true }
+        }
     }
 
     override fun onBackPressed() {

@@ -377,6 +377,8 @@ $(document).ajaxSuccess(function () {
     if (H5Offline.active) {
         H5Offline.active = false;
         toast('网络已恢复');
+        /* 安卓 WebView：恢复后重新启用下拉刷新（离线兜底时原生已禁用） */
+        try { if (window.WxydNative && window.WxydNative.setOnline) window.WxydNative.setOnline(true); } catch (e) {}
         trySyncPending();
         /* 拉最新会话信息（user/info 可能已变化） */
         api({ url: 'user/info', type: 'GET' }).done(function (res) {
@@ -463,6 +465,38 @@ function renderHome() {
 
 /* ---------------- 我的 ---------------- */
 
+/* 原生桥取 App 版本名；非 App 环境（纯浏览器）返回 '—' */
+function nativeAppVersion() {
+    try { return (window.WxydNative && window.WxydNative.appVersion) ? window.WxydNative.appVersion() : '—'; }
+    catch (e) { return '—'; }
+}
+
+/* 升级下载进度轮询（仅 App 环境）：下载中显示进度条，完成后提示安装 */
+function pollUpdateProgress() {
+    if (!(window.WxydNative && window.WxydNative.downloadProgress)) return;
+    var box = $('#h5UpdateProgress');
+    if (!box.length) return;
+    var p = window.WxydNative.downloadProgress();
+    if (p >= 0 && p < 100) {
+        box.show();
+        $('#h5UpdateProgressBar').css('width', p + '%');
+        var paused = '';
+        try {
+            var reason = window.WxydNative.pausedReason ? window.WxydNative.pausedReason() : 0;
+            if (reason === 1004 || reason === 1006) paused = '（等待可用网络，请检查 Wi-Fi/流量设置）';
+            else if (reason === 1005) paused = '（流量节省模式暂停，请允许后台流量）';
+            else if (reason) paused = '（暂停中，原因码 ' + reason + '）';
+        } catch (e) {}
+        $('#h5UpdateProgressText').text('⬇️ 正在下载升级包… ' + p + '%' + paused);
+    } else if (p === 100) {
+        box.show();
+        $('#h5UpdateProgressBar').css('width', '100%');
+        $('#h5UpdateProgressText').text('✅ 下载完成，正在拉起安装…');
+    } else {
+        box.hide();
+    }
+}
+
 function renderProfile() {
     var nick = H5State.displayName || '';
     var html =
@@ -470,7 +504,10 @@ function renderProfile() {
         '<div class="h5-avatar">' + esc((nick || H5State.username || '?').charAt(0).toUpperCase()) + '</div>' +
         '<div class="h5-profile-name">' + esc(nick || H5State.username) + '</div>' +
         '<div class="h5-profile-role">' + (H5State.isAdmin ? '超级管理员 <span class="h5-badge h5-badge-role">ADMIN</span>' : '普通用户') + '</div>' +
+        '<div class="h5-profile-version" id="h5AppVersion" style="margin-top:6px;font-size:12px;opacity:.65">v' + esc(nativeAppVersion()) + '</div>' +
         '</div>' +
+        '<div id="h5UpdateProgress" style="display:none" class="h5-card"><div style="font-size:13px;padding:2px 4px 8px" id="h5UpdateProgressText"></div>' +
+        '<div style="height:6px;background:var(--bg-3,#e8e8e8);border-radius:3px;overflow:hidden"><div id="h5UpdateProgressBar" style="height:100%;width:0%;background:#3EB575;border-radius:3px;transition:width .4s"></div></div></div>' +
         '<div class="h5-card">' +
         '<div class="h5-list">' +
         '<li id="h5ProfileNick" style="cursor:pointer"><div class="h5-li-main"><div class="h5-li-title">✏️ 修改昵称</div><div class="h5-li-sub">当前：' + (nick ? esc(nick) : '未设置（好友列表将显示用户名）') + '</div></div><span style="color:var(--text-6)">›</span></li>' +
@@ -490,6 +527,9 @@ function renderProfile() {
     $('#h5ProfileTheme').on('click', openThemeSheet);
     $('#h5ProfilePwd').on('click', showChangePwd);
     $('#h5DoLogout').on('click', doLogout);
+    /* 下载进度轮询：先查一次再挂定时器（页面离开由 $() 替换 DOM 自然失效，定时器挂在窗口级防泄漏） */
+    pollUpdateProgress();
+    if (!window.__wxydUpdateTimer) window.__wxydUpdateTimer = setInterval(pollUpdateProgress, 800);
     /* 薄荷账全局分享开关（对全部好友；单个好友粒度在好友页弹窗设置）。checked=分享 */
     api({ url: 'bohe/visibility', type: 'GET' }).done(function (r) {
         if (r.errorCode === '000000' && r.body) $('#h5BoheVisChk').prop('checked', Number(r.body.hidden) !== 1);

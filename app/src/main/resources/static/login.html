@@ -132,6 +132,14 @@
             border: 3px solid rgba(255,255,255,.18); border-top-color: #a78bfa;
             animation: spin .8s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
+        .apk-qrcode { display: flex; align-items: center; gap: 12px; margin-top: 14px;
+            padding: 10px 12px; border-radius: 10px;
+            background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); }
+        .apk-qrcode img { width: 64px; height: 64px; border-radius: 6px; background: #fff;
+            display: block; cursor: pointer; }
+        .apk-qrcode .apk-text { flex: 1; color: rgba(255,255,255,.75); font-size: 12px; line-height: 1.7; }
+        .apk-qrcode .apk-text strong { color: rgba(255,255,255,.92); font-size: 13px; font-weight: 600; }
+        .apk-qrcode .apk-text a { color: #a78bfa; text-decoration: none; }
     </style>
 </head>
 <body>
@@ -166,6 +174,15 @@
             <a href="forgot.html">忘记密码？</a>
             &nbsp;·&nbsp;
             还没有账号？ <a href="register.html">注册新用户</a>
+        </div>
+
+        <div class="apk-qrcode">
+            <img src="/api/apk/qrcode.png" alt="APP 下载二维码" title="扫码下载安卓 APP（最新版）"
+                 onclick="window.open('/api/apk/latest','_blank')">
+            <div class="apk-text">
+                <strong>手机扫码安装 APP</strong><br>
+                安卓最新版 · 扫码或 <a href="/api/apk/latest" onclick="showLoginOverlay('正在跳转下载…')">点此下载</a>
+            </div>
         </div>
     </div>
 

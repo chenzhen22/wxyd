@@ -2,13 +2,22 @@ package com.cyz.controller;
 
 import com.cyz.mapper.AppVersionMapper;
 import com.cyz.pojo.AppVersion;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.WriterException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.Files;
+import java.util.EnumMap;
+import java.util.Map;
 
 /**
  * APK 匿名下载控制器。
@@ -18,6 +27,8 @@ import java.nio.file.Files;
  * 未入库版本 404，不泄露目录结构。
  * 支持 HTTP Range/206 断点续传（DownloadManager 网络中断重试用）。
  * 版本检查接口在 AppVersionController（/app/version/check，登录态）。
+ * 另提供 /apk/latest（302 → 当前最新版下载，永久链接，发版无需换）与
+ * /apk/qrcode.png（把 latest 绝对地址画成二维码，供登录页扫码安装）。
  */
 @RestController
 @RequestMapping("apk")
@@ -26,6 +37,69 @@ public class ApkDownloadController {
 
     @Resource
     private AppVersionMapper appVersionMapper;
+
+    /**
+     * 最新版下载永久链接：302 跳转到 /apk/download/{当前最新 versionName}。
+     * 二维码内容固定指向这里，发布新版后二维码无需更换。
+     */
+    @GetMapping("latest")
+    public void latest(HttpServletResponse response) throws IOException {
+        AppVersion v = appVersionMapper.selectLatest();
+        if (v == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        response.setHeader("Cache-Control", "no-store");
+        response.setStatus(HttpServletResponse.SC_MOVED_TEMPORARILY);
+        response.setHeader("Location", "/api/apk/download/" + v.getVersionName());
+    }
+
+    /**
+     * 登录页扫码安装二维码 PNG（300x300）。
+     * 内容为按当前请求 Host 动态拼的绝对地址（scheme://host[:port]/api/apk/latest），
+     * 便于内网 IP / 域名 / 反代各环境直接扫码可用；无版本记录时 404。
+     */
+    @GetMapping(value = "qrcode.png", produces = "image/png")
+    public void qrcode(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        AppVersion v = appVersionMapper.selectLatest();
+        if (v == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        StringBuilder url = new StringBuilder();
+        String scheme = (request.getHeader("X-Forwarded-Proto") != null)
+                ? request.getHeader("X-Forwarded-Proto") : request.getScheme();
+        url.append(scheme).append("://").append(request.getServerName());
+        int port = request.getServerPort();
+        boolean defaultPort = ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
+        if (!defaultPort) url.append(':').append(port);
+        url.append(request.getContextPath()).append("/apk/latest");
+
+        response.setContentType("image/png");
+        response.setHeader("Cache-Control", "no-store");
+        int size = 300;
+        Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
+        hints.put(EncodeHintType.MARGIN, 2);
+        hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
+        BitMatrix matrix;
+        try {
+            matrix = new QRCodeWriter().encode(url.toString(), BarcodeFormat.QR_CODE, size, size, hints);
+        } catch (WriterException e) {
+            log.warn("生成下载二维码失败: url={} {}", url, e.getMessage());
+            response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            return;
+        }
+        BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        for (int x = 0; x < size; x++) {
+            for (int y = 0; y < size; y++) {
+                img.setRGB(x, y, matrix.get(x, y) ? 0x000000 : 0xFFFFFF);
+            }
+        }
+        try (OutputStream out = response.getOutputStream()) {
+            javax.imageio.ImageIO.write(img, "png", out);
+            out.flush();
+        }
+    }
 
     @GetMapping("download/{versionName}")
     public void download(@PathVariable("versionName") String versionName,

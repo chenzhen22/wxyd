@@ -198,6 +198,13 @@
             <version>1.9</version>
         </dependency>
 
+        <!-- 登录页 APP 下载二维码（ZXing 核心，纯 Java 8 兼容） -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>3.5.3</version>
+        </dependency>
+
         <!-- Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -58,6 +58,8 @@ public class WbWorkBuddyClient {
     };
     /** 会话失效标记：命中说明桌面登录态被上游判死，需重新桥接取新令牌 */
     private static final String[] SESSION_DEAD_MARKERS = {"Offline user session not found", "12153"};
+    /** 积分耗尽的稳定业务码（照 xdpool 3.0.7 HARD_CREDIT_CODES）：上游改文案不改码，先匹配码再匹配文案 */
+    private static final String[] HARD_CREDIT_CODES = {"14018", "14003"};
 
     @Value("${wxyd.wbgateway.client-version:5.5.6}")
     private String clientVersion;
@@ -508,20 +510,27 @@ public class WbWorkBuddyClient {
 
     /* ==================== 错误分类 ==================== */
 
-    /** 照插件 classifyUpstreamError：402/积分标记 -> hard_credit；401/会话标记 -> session_dead */
+    /** 照插件 classifyUpstreamError：402/积分码或积分标记 -> hard_credit；401/会话标记 -> session_dead */
     public static String classify(int status, String body) {
         String text = body == null ? "" : body;
         if (status == 402) return WbUpstreamException.KIND_HARD_CREDIT;
         if (status == 401) return WbUpstreamException.KIND_SESSION_DEAD;
         String lower = text.toLowerCase();
+        // 业务码先于文案：14018/14003 是上游积分耗尽的稳定 code，文案改版不影响判定
+        for (String code : HARD_CREDIT_CODES) {
+            if (text.contains("\"code\":" + code) || text.contains("\"code\": " + code)
+                    || text.contains("\"code\":\"" + code + "\"")) {
+                return WbUpstreamException.KIND_HARD_CREDIT;
+            }
+        }
         for (String marker : HARD_CREDIT_MARKERS) {
             if (lower.contains(marker.toLowerCase()) || text.contains(marker)) return WbUpstreamException.KIND_HARD_CREDIT;
         }
         for (String marker : SESSION_DEAD_MARKERS) {
             if (text.contains(marker)) return WbUpstreamException.KIND_SESSION_DEAD;
         }
-        // 403 风控：账号被上游限制（11140 request illegal / restricted due to unusual activity），只能换号
-        if (status == 403 && (text.contains("11140") || text.contains("异常行为")
+        // 403 风控：账号被上游限制（11140/11141 request illegal / restricted due to unusual activity），只能换号
+        if (status == 403 && (text.contains("11140") || text.contains("11141") || text.contains("异常行为")
                 || lower.contains("restricted") || lower.contains("request illegal"))) {
             return WbUpstreamException.KIND_ACCOUNT_BLOCKED;
         }

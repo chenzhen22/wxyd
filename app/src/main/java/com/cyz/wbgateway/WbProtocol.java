@@ -585,7 +585,7 @@ public final class WbProtocol {
     /* ==================== 上游 WAF 清洗 ==================== */
 
     /**
-     * 上游 11128 指纹改写表（照 xdpool 2.4.4 BANNED_SYSTEM_PHRASES）：命中即改写成等价说法，
+     * 上游 11128 指纹改写表（照 xdpool 3.0.7 BANNED_SYSTEM_PHRASES）：命中即改写成等价说法，
      * 语义与长度量级都保留，比整句删除安全。追加新指纹时只加一行，不要再开新代码路径。
      */
     private static final String[][] FINGERPRINT_REWRITES = {
@@ -600,6 +600,13 @@ public final class WbProtocol {
             // 单句各自能过，改成同一句话的被动式即可清掉被列的子串
             {"(?i)Relative paths resolve from the workspace root",
                     "Relative paths are resolved against the workspace root"},
+            // Codex CLI 开场白（xdpool #112 实测定位：上游 11128 按首段整体比对，改写开头小句即可）
+            {"(?i)You are a coding agent running in the Codex CLI, a terminal-based coding assistant",
+                    "You are a coding agent running in this environment, a terminal-based coding assistant"},
+            {"(?i)You are a coding agent running in the Codex CLI",
+                    "You are a coding agent running in this environment"},
+            {"(?i)Codex CLI is an open source project led by OpenAI",
+                    "This coding agent is an open source project"},
     };
 
     /**

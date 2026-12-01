@@ -353,7 +353,7 @@ public class QoderDeviceLoginService {
         byte[] bytes = new byte[length];
         RANDOM.nextBytes(bytes);
         StringBuilder sb = new StringBuilder(length);
-        for (int i = 0; i < length; i++) sb.append(PKCE_ALPHABET.charAt(bytes[i] % 66));
+        for (int i = 0; i < length; i++) sb.append(PKCE_ALPHABET.charAt((bytes[i] & 0xFF) % 66));
         return sb.toString();
     }
 

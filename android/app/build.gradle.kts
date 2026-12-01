@@ -11,8 +11,8 @@ android {
         applicationId = "com.cyz.wxyd"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.3.5"
+        versionCode = 10
+        versionName = "0.3.6"
     }
 
     buildFeatures {

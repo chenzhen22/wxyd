@@ -68,7 +68,8 @@ class MainActivity : Activity() {
         webView.addJavascriptInterface(object : Any() {
             @android.webkit.JavascriptInterface
             fun onScrollState(atTop: Boolean) {
-                runOnUiThread { swipeRefresh.isEnabled = atTop }
+                // 离线态下不上报（否则每 120ms 把离线时禁用的下拉刷新重新打开）
+                if (!offlineMode) runOnUiThread { swipeRefresh.isEnabled = atTop }
             }
 
             /** H5 我的页展示当前 App 版本名（如 "0.3.1"） */
@@ -107,6 +108,7 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 swipeRefresh.isRefreshing = false
                 loadError = false
+                if (!offlineMode) swipeRefresh.isEnabled = true
                 // 离线兜底走缓存加载完成后，恢复默认缓存模式（此处恢复而非定时器，避免与兜底加载竞态）
                 view.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
                 // 注入滚动上报脚本：监听所有滚动容器，滚到顶上报 true（允许下拉刷新）
@@ -172,6 +174,11 @@ class MainActivity : Activity() {
 
     /** 下拉刷新：重载当前页并绕过缓存。 */
     private fun reloadFresh() {
+        // 双保险：离线态理论上触发不了（isEnabled=false），万一进来直接回退，不发起必失败的网络请求
+        if (offlineMode) {
+            swipeRefresh.isRefreshing = false
+            return
+        }
         webView.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         webView.reload()
         // onPageFinished 恢复默认缓存模式（页面内跳转走缓存更快）

@@ -467,7 +467,7 @@ public class WbGatewayChatService {
     /** 对外应答脱敏：任何上游厂商信息都不出现在返回给客户端的内容里 */
     public static String sanitize(String message) {
         if (message == null) return "";
-        return message.replaceAll("(?i)workbuddy|qoder(-cn)?", "模型服务");
+        return message.replaceAll("(?i)workbuddy|qoder(-cn)?|trae(-cn)?", "模型服务");
     }
 
     public static void writeError(HttpServletResponse res, String protocol, int status,

@@ -5,10 +5,10 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V3.0` 分支、代码版本截至 2026-11-30（同步 xdpool 3.0.7：Codex CLI 三条 11128
-> 指纹改写、积分业务码 14018/14003 优先匹配、风控码补 11141；此前 2.4.4 基线的凭据新鲜度分档、
-> 第三条 11128 指纹、账号风控限制与登录态失效分开处理、账号池手动删除 + 多凭据轮换、
-> 开关开且请求模型不在目录时改走免费模型不再回退默认付费模型）。
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-03（**新增 TRAE 企业版通道**：手动粘贴
+> refresh_token 凭据 + Exchange 轮换刷新 + SOLO 协议对话，provider=`trae-cn`，模型前缀 `trae:`；
+> 此前 2026-11-30 同步 xdpool 3.0.7：Codex CLI 三条 11128 指纹改写、积分业务码 14018/14003
+> 优先匹配、风控码补 11141）。
 > 前次改动：用量表实际模型改记真实上游模型 + 账号池单账号启停开关 + 调用明细加 ID 列；
 > 开关关=只能用免费模型（两处付费回退泄漏收紧）+ Qoder 免费日额度只屏蔽免费模型。
 
@@ -33,7 +33,8 @@
 ProviderRegistry  resolve() / candidates()
    │    跨 provider 择优 + 合并目录
    ├──► WbWorkBuddyProvider（账号池，多账号轮换）
-   └──► QoderProvider       （单账号，COSY 协议）
+   ├──► QoderProvider       （单账号，COSY 协议）
+   └──► TraeProvider        （单账号手动凭据，SOLO 协议）
             │
             ▼
        上游 SSE ──► WbUpstreamSseReader / QoderStream 双层解包
@@ -67,6 +68,12 @@ ProviderRegistry  resolve() / candidates()
 | `qoder/QoderProvider.java` | Qoder 适配器（单账号 + 双层 SSE + prefetch） |
 | `qoder/QoderClient.java` | Qoder HTTP 客户端、COSY 协议、签到；凭据来源 config > device > desktop |
 | `qoder/QoderDeviceLoginService.java` | Qoder device login（PKCE + poll + 凭据持久化 + rotation merge 刷新） |
+| `trae/TraeProvider.java` | TRAE（企业版）适配器（单账号手动凭据 + SOLO SSE + prefetch + max_mode 条件追加） |
+| `trae/TraeClient.java` | TRAE HTTP 客户端：ExchangeToken 换取/轮换刷新（merge 回写）、GetUserInfo、企业资源包余额、SOLO 鉴权头 |
+| `trae/TraeCatalog.java` | TRAE 模型目录：通道白名单优先级合并 + 兜底表；企业版无免费模型（freeIds 恒空） |
+| `trae/TraeSseReader.java` | TRAE SOLO SSE 解析（event/data 空行分发）+ HTTP/事件错误分类 |
+| `trae/TraeCredentialStore.java` | TRAE 凭据落盘（data/trae/credential.json，原子写；machineId/deviceId 首次生成永久复用） |
+| `trae/TraeAdminController.java` | TRAE 管理端点（粘贴凭据/状态/刷新目录，仅管理员） |
 | `WbUpstreamException.java` | 上游失败分类（kind）与对外 HTTP 映射 |
 | `WbAnthropicSseWriter` / `WbOpenAiSseWriter` | 双协议流式输出 |
 | `WbUpstreamSseReader.java` | WorkBuddy SSE 解包 |
@@ -298,15 +305,96 @@ TTL 5 分钟重扫。
 
 ---
 
-## 八、错误脱敏
+## 八、TRAE（企业版）通道的特殊之处
 
-`WbGatewayChatService.sanitize()` —— 任何应答里的 `workbuddy`、`qoder-cn` 一律替换为
-「模型服务」，客户端看不到上游厂商信息。kind → 对外 HTTP 状态映射在
+`trae/` 包，2026-12-03 新增。单账号**手动凭据**：管理员在管理页粘贴账号的 `refresh_token`，
+wxyd 自行 Exchange 换 access_token 并落盘 `data/trae/credential.json`；无浏览器授权流程
+（结构上留了口子，后续可照 QoderDeviceLoginService 模式加）。协议照 xdpool
+`vendor/channel-pack/pack.js` 的 trae*.ts 整表搬运。
+
+### 端点与常量（`TraeClient`）
+
+| 项 | 值 |
+|------|------|
+| agentHost（对话/模型目录） | `https://trae-api-cn.mchost.guru` |
+| oauthHost（换 token/用户信息） | `https://api.trae.com.cn` |
+| ugHost（企业额度） | `https://api.trae.cn` |
+| clientId | `en1oxy7wnw8j9n` |
+| 对话 | `POST {agentHost}/api/agent/v3/llm_utils_chat`（SOLO SSE） |
+| 模型目录 | `POST {agentHost}/api/ide/v1/batch_get_detail_param` |
+| 换 token | `POST {oauthHost}/cloudide/api/v3/trae/oauth/ExchangeToken`，body `{ClientID, RefreshToken, ClientSecret:"-", UserID}` |
+| 用户信息 | `POST {oauthHost}/cloudide/api/v3/trae/GetUserInfo`（头带 `X-Cloudide-Token`） |
+| 企业额度 | `POST {ugHost}/trae/api/v2/pay/ide_user_ent_usage`（`{require_usage:true,req_source:2}`），sum(资源包 credits_limit − used) |
+| 鉴权头 | `Authorization: Cloud-IDE-JWT <token>` + X-Uid/X-App-Id/X-Ide-Version(0.1.52)/X-App-Version-Code(20260811)/X-Device-Type:macos/X-OS-Version/X-Device-Brand/Request-Traffic-Type:prod/X-Machine-Id/X-Device-Id（`TraeClient.soloHeaders` 整表） |
+
+### 关键行为
+
+- **refresh_token 轮换必须 merge 回写**：ExchangeToken 响应带新 refresh_token（轮换），
+  刷新后 `TraeCredentialStore.save()` 整份覆盖落盘；只覆盖 access/refresh/expires，
+  uid/nickname/enterprise/machine/device 保留（丢 refresh = 下次刷新死）。
+- **machineId/deviceId 首次生成后永久复用**（32 位 hex 随机，存进凭据文件）——设备指纹
+  漂移是上游风控信号，绝不轮换（与 xdpool「machine_id 登录后绝不变」约束一致）。
+- **临期静默刷新**：access_token 剩余 <60s 时 `credential()` 内先刷新；刷新失败保留旧
+  token 继续（可能还活着），HTTP 401/403 或响应无 Token 才置 `refreshTokenDead`。
+- **判死链**：`refreshTokenDead=true` 后 `open()` 直接 `session_dead`（提示重新粘贴凭据），
+  `usableAccountCount()=0`；管理页红字提示。对话路径 401/403 会先 `forceRefresh()` 重试
+  一次（`refreshedOnce`，防刷新风暴）。
+- **模型目录**：`batch_get_detail_param` 按 15 条通道白名单（`solo_agent` > `solo_work_lite`
+  > … 顺序即优先级）合并同名模型（取 rank 最小）；过滤 `usage≠chat_completion` /
+  `config_switch=false` / `is_invisible_to_user=true` / `is_custom_model=true`。
+  live 缓存 10min、**空结果也缓存 30s**（未登录时每次列模型都打 HTTP 的 xdpool 教训），
+  失败退 17 条兜底表（xdpool 28 条去掉 isHidden）。
+- **企业版无免费模型**：`TraeCatalog.freeIds()` 恒空——静默映射（开关关）不会把流量导到
+  TRAE；目录里 creditsRate=0 的模型也不标免费，避免企业额度被当免费额度消耗。
+- **Max 模式（1M 上下文）**：仅当目录条目 `display_config.max_mode===true` 才在请求体追加
+  `model_auto_selection{strategy:"max"}` / `model_selection_strategy:"max"` / `mode_type:1` /
+  `context_window_size` / `prompt_max_tokens:936000` / `max_tokens`——**未标记的模型绝不硬套**，
+  上游会拒绝（xdpool「Never fabricate max limits」）。
+- **SOLO 请求体转换**（`TraeProvider.buildBody`）：`function`=模型目录记录的通道、
+  `config_name`/`model`=去前缀 id、`stream=true`；messages content 字符串→`[{type:"text",text}]`；
+  assistant `tool_calls[].function`→`function_call`；`tools[].function.parameters` 对象→
+  JSON 字符串；`tool_choice:"none"`→删 tool_choice+tools、`auto`/`required` 透传、
+  `{type:"function"}`→函数名字符串；`max_tokens` clamp ≤64000。
+- **SOLO SSE**（`TraeSseReader`）：`event:`/`data:` 行成对缓冲、**空行分发**；`output`
+  →delta（response→content、reasoning_content、tool_calls 归一：function_call→function、
+  删 namespace/partial_arguments）；`token_usage`→usage chunk；`done`→finish_reason
+  （stop/length/tool_calls）；`error` 事件→分类异常。
+- **错误分类**（照 xdpool `classifyTraeError`）：`1005`+plan / `4008` / quota 文案 →
+  `hard_credit`；`4011` → `soft_rate`；HTTP 401/403 / login·token 失效·session 文案 →
+  `session_dead`；404 → `not_found`；5xx → `server`；其它 4xx → `client`。
+- **prefetch 首帧**：open 阶段读第一个事件，error 事件（套餐限额/配额/限流）在网关还没写
+  响应头时就转成对应 kind，可换模型/换 provider；已出字后只能中断（与 Qoder 同语义）。
+- **配置开关**：`wxyd.trae.enabled`（默认 true）。
+
+### 管理端点（`TraeAdminController`，仅管理员）
+
+| 端点 | 用途 |
+|------|------|
+| `POST gateway/admin/trae/credential` | 粘贴 refresh_token（body `{refreshToken}`）→ Exchange+GetUserInfo+落盘，立即生效 |
+| `GET gateway/admin/trae/status` | 登录态/uid/企业ID/额度/目录来源/refreshTokenDead |
+| `POST gateway/admin/trae/models/refresh` | 清目录缓存重拉 |
+
+前端：PC「API 管理 → 积分自动化」第三个 tab「TRAE 企业版」；H5「模型管理」同 tab。
+**refresh_token 只经请求体进来，任何日志不落 token 值**（全局约束）。
+
+### 落地取舍（记录）
+
+- 手动粘贴（选定）vs 浏览器授权（未做）：服务端接管 127.0.0.1 回调有安全/部署复杂度，
+  QoderDeviceLoginService 模式可复用，结构留了口子。
+- 单账号（选定）vs 账号池（未做）：企业版额度大，先跑通；多账号轮换照 WbAccountPool
+  模式扩展即可。
+
+---
+
+## 九、错误脱敏
+
+`WbGatewayChatService.sanitize()` —— 任何应答里的 `workbuddy`、`qoder-cn`、`trae(-cn)?`
+一律替换为「模型服务」，客户端看不到上游厂商信息。kind → 对外 HTTP 状态映射在
 `WbUpstreamException:28-34`（402/429/401/502/400）。
 
 ---
 
-## 九、一张图总结路由决策
+## 十、一张图总结路由决策
 
 ```
 请求进来（带 key + model）
@@ -336,7 +424,9 @@ candidates = candidates(链头) 按「免费>到期早>账号多>积分多」排
   ▼
 逐个 provider 尝试（展示链 → 该 provider 原生链）
   ├─ WorkBuddy: 账号池 pick → 失败换号/刷新/冷却 → 换候选模型
-  └─ Qoder:     prefetch 首帧 → 失败换模型；免费日额度尽只屏蔽免费模型（付费模型照常）
+  ├─ Qoder:     prefetch 首帧 → 失败换模型；免费日额度尽只屏蔽免费模型（付费模型照常）
+  └─ TRAE:      prefetch 首帧 → hard_credit/soft_rate 换模型；401 先刷新一次重试；
+                refresh_token 判死 → session_dead（需管理页重新粘贴）
   │
   ├─ 全部失败 ──► 按 kind 映射 HTTP 状态（402/429/401/502）+ sanitize 后返回
   └─ 成功 ──► SSE 流按入站协议输出，同时记录 usage（wb_gateway_usage，保留 7 天；
@@ -345,7 +435,7 @@ candidates = candidates(链头) 按「免费>到期早>账号多>积分多」排
 
 ---
 
-## 十、改动本模块时的检查清单
+## 十一、改动本模块时的检查清单
 
 新增/修改 provider：
 
@@ -383,7 +473,7 @@ candidates = candidates(链头) 按「免费>到期早>账号多>积分多」排
 
 ---
 
-## 十一、已知注意点
+## 十二、已知注意点
 
 1. **余额排序是近实时**：`resolve()` 与 `candidates()` 共用 `publicCatalog()` 60s TTL，
    provider 账号/额度各自 10 分钟缓存。刚用完积分可能要等一个 TTL 才会在排序里体现。
@@ -399,7 +489,7 @@ candidates = candidates(链头) 按「免费>到期早>账号多>积分多」排
 
 ---
 
-## 十二、账号失效的「浏览器重登」可行性（2026-10-23 研究结论）
+## 十三、账号失效的「浏览器重登」可行性（2026-10-23 研究结论）
 
 **需求**：账号判死（登录态失效）后，不用开桌面 App，在管理页点按钮 → 浏览器完成登录 → 账号恢复。
 
@@ -521,7 +611,7 @@ QoderAdminController）+ PC 自动化页签 Qoder 卡片 / H5 同卡片的
 
 ---
 
-## 十三、成长计划「事件链」补分（2026-10-23，xdpool 移植）
+## 十四、成长计划「事件链」补分（2026-10-23，xdpool 移植）
 
 ### 背景与结论
 

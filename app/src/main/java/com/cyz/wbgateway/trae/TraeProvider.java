@@ -1,0 +1,495 @@
+package com.cyz.wbgateway.trae;
+
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
+import com.cyz.wbgateway.WbUpstreamException;
+import com.cyz.wbgateway.provider.ModelCatalog;
+import com.cyz.wbgateway.provider.UpstreamProvider;
+import lombok.extern.slf4j.Slf4j;
+import okhttp3.MediaType;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.annotation.Order;
+import org.springframework.stereotype.Component;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * TRAE（企业版）适配器：单账号手动凭据 + SOLO 协议。
+ * 模型 id 统一前缀 trae:，与 WorkBuddy/Qoder 目录并存互不冲突。
+ * <p>
+ * open() 候选链内推进：401/403 先刷新凭据重试一次（防风暴）；hard_credit/soft_rate
+ * 换下一候选；session_dead/not_found 直接抛给网关换 provider；prefetch 首帧把
+ * error 事件在 open 阶段就分类抛出（网关未写响应头即可换路由）。
+ */
+@Component
+@Order(30)
+@Slf4j
+public class TraeProvider implements UpstreamProvider {
+
+    private static final String CHAT_PATH = "/api/agent/v3/llm_utils_chat";
+    private static final String MODELS_PATH = "/api/ide/v1/batch_get_detail_param";
+    private static final long MAX_COMPLETION_TOKENS = 64_000L;
+    private static final long MAX_MODE_CONTEXT = 1_000_000L;
+    private static final long MAX_MODE_PROMPT = 936_000L;
+    private static final long MAX_MODE_OUTPUT = 64_000L;
+
+    @Autowired
+    private TraeClient client;
+
+    private volatile TraeCatalog cachedCatalog;
+    private volatile long catalogAt;
+
+    @Override
+    public String id() {
+        return "trae-cn";
+    }
+
+    @Override
+    public String displayName() {
+        return "TRAE";
+    }
+
+    @Override
+    public String modelPrefix() {
+        return TraeCatalog.PREFIX;
+    }
+
+    /** 目录：live 10min + 空结果也缓存 30s（否则每次列模型都打 HTTP）；失败退兜底表 */
+    @Override
+    public ModelCatalog catalog() {
+        TraeCatalog cat = cachedCatalog;
+        if (cat != null) {
+            long ttl = cat.getModels().isEmpty() ? 30_000L : 10 * 60_000L;
+            if (System.currentTimeMillis() - catalogAt < ttl) return cat;
+        }
+        TraeCredentialStore.Credential cred = null;
+        try {
+            cred = client.credential();
+        } catch (Exception ignore) {
+        }
+        TraeCatalog fresh = TraeCatalog.empty();
+        if (cred != null && !cred.accessToken.isEmpty()) {
+            try {
+                JSONObject req = new JSONObject();
+                JSONArray functions = new JSONArray();
+                for (String ch : TraeCatalog.CHANNELS) functions.add(ch);
+                // batch_get_detail_param 请求 functions 集合照 xdpool fetchModelsUncached
+                req.put("functions", functions);
+                req.put("agent_type", "");
+                JSONObject cur = new JSONObject();
+                cur.put("config_name", "");
+                cur.put("is_custom_model", false);
+                req.put("current_config_info", cur);
+                req.put("mode_type", 0);
+                req.put("access_type", 0);
+                req.put("ab_force_vids", "");
+                req.put("ab_autotest_advanced_mode", 0);
+                req.put("show_custom_model", true);
+                Request request = new Request.Builder()
+                        .url(TraeClient.AGENT_HOST + MODELS_PATH)
+                        .post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"),
+                                req.toJSONString()))
+                        .build();
+                for (Map.Entry<String, String> h : TraeClient.soloHeaders(cred, false).entrySet()) {
+                    request = request.newBuilder().header(h.getKey(), h.getValue()).build();
+                }
+                try (Response resp = client.http.newCall(request).execute()) {
+                    String text = resp.body() == null ? "" : resp.body().string();
+                    if (resp.code() >= 200 && resp.code() < 300 && !text.isEmpty()) {
+                        fresh = TraeCatalog.parse(JSON.parseObject(text));
+                    } else {
+                        log.warn("[TRAE] 模型目录拉取失败：HTTP {}", resp.code());
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("[TRAE] 模型目录拉取异常：{}", e.getMessage());
+            }
+        }
+        if (fresh.getModels().isEmpty()) fresh = TraeCatalog.fallback();
+        cachedCatalog = fresh;
+        catalogAt = System.currentTimeMillis();
+        return fresh;
+    }
+
+    /** 手动刷新目录（管理端点用） */
+    public void refreshCatalog() {
+        cachedCatalog = null;
+        catalog();
+    }
+
+    @Override
+    public String defaultModel() {
+        TraeCatalog cat = (TraeCatalog) catalog();
+        for (String id : cat.ids()) {
+            if (id.toLowerCase().contains("glm")) return id;
+        }
+        List<String> ids = cat.ids();
+        return ids.isEmpty() ? "" : ids.get(0);
+    }
+
+    @Override
+    public int usableAccountCount() {
+        TraeCredentialStore.Credential c = null;
+        try {
+            c = client.credential();
+        } catch (Exception ignore) {
+        }
+        if (c == null || client.refreshTokenDead()) return 0;
+        return 1;
+    }
+
+    @Override
+    public long remainingCredits() {
+        long[] u = client.usage();
+        return u[0];
+    }
+
+    @Override
+    public long creditsExpireAtMs() {
+        return Long.MAX_VALUE;  // 企业资源包到期时间未取，未知=最晚
+    }
+
+    @Override
+    public List<Map<String, Object>> accountRows() {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        TraeCredentialStore.Credential c = null;
+        try {
+            c = client.credential();
+        } catch (Exception ignore) {
+        }
+        if (c == null) return rows;
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", id());
+        row.put("label", "TRAE 企业版 · " + (c.nickname.isEmpty() ? c.uid : c.nickname));
+        row.put("source", "manual");
+        row.put("domain", "");
+        long[] u = client.usage();
+        row.put("credits", u[0] >= 0 ? u[0] : null);
+        row.put("creditsError", u[0] < 0 ? "额度未知" : null);
+        row.put("expiresAtMs", c.expiresAtMs);
+        if (client.refreshTokenDead()) row.put("credentialDeadUntilMs", 1L);
+        rows.add(row);
+        return rows;
+    }
+
+    @Override
+    public Map<String, Object> status() {
+        Map<String, Object> out = client.status();
+        out.put("models", catalog().ids().size());
+        out.put("catalogSource", catalog().source());
+        return out;
+    }
+
+    @Override
+    public ProviderStream open(List<String> chain, String openAiBodyJson, boolean allowModelFallback)
+            throws WbUpstreamException {
+        if (!client.isEnabled()) {
+            throw new WbUpstreamException(WbUpstreamException.KIND_SERVER, 503, "TRAE 未启用");
+        }
+        if (client.refreshTokenDead()) {
+            throw new WbUpstreamException(WbUpstreamException.KIND_SESSION_DEAD, 401,
+                    "登录态失效，请在管理页重新粘贴凭据");
+        }
+        List<String> owned = new ArrayList<>();
+        for (String id : chain) if (owns(id)) owned.add(id);
+        if (owned.isEmpty()) {
+            throw new WbUpstreamException(WbUpstreamException.KIND_CLIENT, 400, "没有可用的 TRAE 模型");
+        }
+        JSONObject body;
+        try {
+            body = JSON.parseObject(openAiBodyJson);
+        } catch (Exception e) {
+            throw new WbUpstreamException(WbUpstreamException.KIND_CLIENT, 400, "请求体不是合法 JSON");
+        }
+        TraeCatalog cat = (TraeCatalog) catalog();
+        List<TraeCatalog.ModelInfo> candidates = new ArrayList<>();
+        for (String id : owned) {
+            TraeCatalog.ModelInfo info = cat.byId(id);
+            if (info != null) candidates.add(info);
+        }
+        if (candidates.isEmpty()) {
+            throw new WbUpstreamException(WbUpstreamException.KIND_NOT_FOUND, 404,
+                    "模型不在 TRAE 目录中：" + owned.get(0));
+        }
+        WbUpstreamException last = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            TraeCatalog.ModelInfo info = candidates.get(i);
+            TraeStream stream = null;
+            try {
+                TraeCredentialStore.Credential cred = client.credential();
+                if (cred == null) {
+                    throw new WbUpstreamException(WbUpstreamException.KIND_SESSION_DEAD, 401,
+                            "登录态失效，请先在管理页粘贴凭据");
+                }
+                String soloBody = buildBody(body, info);
+                Response resp = postChat(cred, soloBody);
+                // 非 2xx：401/403 刷新重试一次；其余按 HTTP 分类
+                if (resp.code() == 401 || resp.code() == 403) {
+                    String errText = resp.body() == null ? "" : resp.body().string();
+                    resp.close();
+                    if (!refreshedOnce(cred)) {
+                        throw TraeSseReader.classify(401, errText);
+                    }
+                    cred = client.credential();
+                    resp = postChat(cred, soloBody);
+                }
+                if (resp.code() < 200 || resp.code() >= 300) {
+                    String errText = resp.body() == null ? "" : resp.body().string();
+                    resp.close();
+                    throw TraeSseReader.classify(resp.code(), errText);
+                }
+                BufferedReader reader = resp.body() == null ? null
+                        : new BufferedReader(new InputStreamReader(resp.body().byteStream(), StandardCharsets.UTF_8), 8192);
+                stream = new TraeStream(resp, new TraeSseReader(reader), TraeCatalog.PREFIX + info.id);
+                // prefetch 首帧：error 事件 / 解析异常在 open 阶段暴露，网关可立刻换路由
+                stream.prefetch();
+                return stream;
+            } catch (WbUpstreamException e) {
+                if (stream != null) stream.close();
+                last = e;
+                log.warn("[TRAE] 模型 {} 打开失败（{}）：{}", info.id, e.getKind(), e.getMessage());
+                boolean canChain = i < candidates.size() - 1
+                        && (WbUpstreamException.KIND_HARD_CREDIT.equals(e.getKind())
+                        || WbUpstreamException.KIND_SOFT_RATE.equals(e.getKind())
+                        || (allowModelFallback && WbUpstreamException.KIND_CLIENT.equals(e.getKind())));
+                if (!canChain) throw e;
+            } catch (IOException e) {
+                if (stream != null) stream.close();
+                last = new WbUpstreamException(WbUpstreamException.KIND_SERVER, 0,
+                        "读取上游响应失败：" + e.getMessage());
+                log.warn("[TRAE] 模型 {} IO 异常：{}", info.id, e.getMessage());
+                boolean canChain = i < candidates.size() - 1 && allowModelFallback;
+                if (!canChain) throw last;
+            }
+        }
+        throw last == null
+                ? new WbUpstreamException(WbUpstreamException.KIND_SERVER, 503, "TRAE 上游不可用")
+                : last;
+    }
+
+    /** 401/403 后刷新一次重试；刷新失败抛 SESSION_DEAD */
+    private boolean refreshedOnce(TraeCredentialStore.Credential cred) throws WbUpstreamException {
+        try {
+            client.forceRefresh();
+            return true;
+        } catch (IllegalStateException e) {
+            throw new WbUpstreamException(WbUpstreamException.KIND_SESSION_DEAD, 401, e.getMessage());
+        } catch (Exception e) {
+            log.warn("[TRAE] 刷新重试失败：{}", e.getMessage());
+            return false;
+        }
+    }
+
+    private Response postChat(TraeCredentialStore.Credential cred, String soloBody)
+            throws IOException, WbUpstreamException {
+        Request.Builder rb = new Request.Builder()
+                .url(TraeClient.AGENT_HOST + CHAT_PATH)
+                .post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"), soloBody));
+        for (Map.Entry<String, String> h : TraeClient.soloHeaders(cred, true).entrySet()) {
+            rb.header(h.getKey(), h.getValue());
+        }
+        try {
+            return client.http.newCall(rb.build()).execute();
+        } catch (IOException e) {
+            throw new WbUpstreamException(WbUpstreamException.KIND_SERVER, 0, "上游网络失败：" + e.getMessage());
+        }
+    }
+
+    /* ==================== OpenAI → SOLO 请求体（xdpool transformToSOLOBody） ==================== */
+
+    static String buildBody(JSONObject openAiBody, TraeCatalog.ModelInfo info) {
+        JSONObject body = new JSONObject(openAiBody);
+        body.put("stream", true);
+        body.put("function", info.channel == null || info.channel.isEmpty() ? "solo_work_lite" : info.channel);
+        String configName = info.id;
+        body.put("config_name", configName);
+        body.put("model", configName);
+
+        // messages：content 字符串→[{type:text}]；assistant tool_calls.function→function_call
+        JSONArray msgs = body.getJSONArray("messages");
+        if (msgs != null) {
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < msgs.size(); i++) {
+                JSONObject msg = msgs.getJSONObject(i);
+                if (msg == null) continue;
+                JSONObject copy = new JSONObject(msg);
+                if ("assistant".equals(copy.getString("role"))) {
+                    JSONArray tcs = copy.getJSONArray("tool_calls");
+                    if (tcs != null) {
+                        JSONArray kept = new JSONArray();
+                        for (int j = 0; j < tcs.size(); j++) {
+                            JSONObject tc = tcs.getJSONObject(j);
+                            if (tc == null) continue;
+                            JSONObject tcCopy = new JSONObject(tc);
+                            JSONObject fn = tcCopy.getJSONObject("function");
+                            if (fn != null) {
+                                tcCopy.put("function_call", fn);
+                                tcCopy.remove("function");
+                            }
+                            kept.add(tcCopy);
+                        }
+                        if (!kept.isEmpty()) copy.put("tool_calls", kept);
+                        else copy.remove("tool_calls");
+                    }
+                }
+                Object content = copy.get("content");
+                if (content instanceof String) {
+                    JSONArray parts = new JSONArray();
+                    JSONObject text = new JSONObject();
+                    text.put("type", "text");
+                    text.put("text", content);
+                    parts.add(text);
+                    copy.put("content", parts);
+                }
+                out.add(copy);
+            }
+            body.put("messages", out);
+        }
+
+        // tools.parameters 对象→JSON 字符串
+        JSONArray tools = body.getJSONArray("tools");
+        if (tools != null && !tools.isEmpty()) {
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < tools.size(); i++) {
+                JSONObject t = tools.getJSONObject(i);
+                if (t == null) continue;
+                JSONObject copy = new JSONObject(t);
+                JSONObject fn = copy.getJSONObject("function");
+                if (fn != null && fn.get("parameters") instanceof JSONObject) {
+                    fn.put("parameters", fn.getJSONObject("parameters").toJSONString());
+                }
+                out.add(copy);
+            }
+            body.put("tools", out);
+        }
+
+        // tool_choice：none→删（连带 tools）；auto/required→透传；{function}→名字字符串
+        Object tc = body.get("tool_choice");
+        if (tc instanceof String) {
+            String s = ((String) tc).trim().toLowerCase();
+            if ("none".equals(s)) {
+                body.remove("tool_choice");
+                body.remove("tools");
+            }
+        } else if (tc instanceof JSONObject) {
+            JSONObject obj = (JSONObject) tc;
+            String type = obj.getString("type") == null ? "" : obj.getString("type").trim().toLowerCase();
+            switch (type) {
+                case "none":
+                    body.remove("tool_choice");
+                    body.remove("tools");
+                    break;
+                case "auto":
+                case "required":
+                    body.put("tool_choice", type);
+                    break;
+                case "function": {
+                    JSONObject fn = obj.getJSONObject("function");
+                    String name = fn == null ? "" : fn.getString("name");
+                    if (name == null || name.trim().isEmpty()) name = obj.getString("name");
+                    body.put("tool_choice", name == null || name.trim().isEmpty() ? "auto" : name.trim());
+                    break;
+                }
+                default:
+                    body.remove("tool_choice");
+            }
+        } else if (tc != null) {
+            body.remove("tool_choice");
+        }
+
+        // max_tokens clamp ≤64000
+        Long maxTokens = body.getLong("max_tokens");
+        if (maxTokens != null && maxTokens > 0) {
+            body.put("max_tokens", Math.min(maxTokens, MAX_COMPLETION_TOKENS));
+        }
+
+        // Max 模式：仅目录标记 maxMode===true 的模型追加（未标记绝不硬套，上游拒绝）
+        if (info.maxMode) {
+            JSONObject auto = new JSONObject();
+            auto.put("strategy", "max");
+            auto.put("fallback_to_advance_model", null);
+            auto.put("entitlement_id", null);
+            body.put("model_auto_selection", auto);
+            body.put("model_selection_strategy", "max");
+            body.put("mode_type", 1);
+            body.put("context_window_size", info.maxModeContextWindow > 0 ? info.maxModeContextWindow : MAX_MODE_CONTEXT);
+            body.put("prompt_max_tokens", MAX_MODE_PROMPT);
+            body.put("max_tokens", info.maxModeOutputTokens > 0 ? info.maxModeOutputTokens : MAX_MODE_OUTPUT);
+        }
+        return body.toJSONString();
+    }
+
+    /* ==================== 流 ==================== */
+
+    /** SOLO SSE → OpenAI chunk 流；已出字后的错误只能中断（包成 IOException） */
+    private static final class TraeStream implements ProviderStream {
+
+        private final Response resp;
+        private final TraeSseReader reader;
+        private final String modelId;
+        private final java.util.ArrayDeque<JSONObject> ahead = new java.util.ArrayDeque<>();
+        private boolean prefetched;
+
+        TraeStream(Response resp, TraeSseReader reader, String modelId) {
+            this.resp = resp;
+            this.reader = reader;
+            this.modelId = modelId;
+        }
+
+        @Override
+        public String usedModel() {
+            return modelId;
+        }
+
+        @Override
+        public String account() {
+            return "manual";
+        }
+
+        void prefetch() throws WbUpstreamException {
+            if (prefetched) return;
+            prefetched = true;
+            try {
+                JSONObject first = reader.next();
+                if (first != null) ahead.add(first);
+            } catch (IOException e) {
+                throw new WbUpstreamException(WbUpstreamException.KIND_SERVER, 0,
+                        "读取上游响应失败：" + e.getMessage());
+            }
+        }
+
+        @Override
+        public void read(Consumer<JSONObject> onChunk) throws IOException {
+            try {
+                JSONObject c;
+                while ((c = ahead.poll()) != null) onChunk.accept(c);
+                while ((c = reader.next()) != null) onChunk.accept(c);
+            } catch (WbUpstreamException e) {
+                // 已进入流式阶段：只能中断，交网关记 usage / 发错误事件
+                throw new IOException(e.getMessage(), e);
+            } finally {
+                close();
+            }
+        }
+
+        @Override
+        public void close() {
+            try {
+                resp.close();
+            } catch (Exception ignore) {
+            }
+        }
+    }
+}

@@ -964,6 +964,7 @@
                         <div style="display:flex;gap:8px;margin-bottom:14px;">
                             <span class="admin-badge gw-auto-tab active" data-tab="wb" style="cursor:pointer;">主账号池</span>
                             <span class="admin-badge gw-auto-tab" data-tab="qoder" style="cursor:pointer;">备用通道</span>
+                            <span class="admin-badge gw-auto-tab" data-tab="trae" style="cursor:pointer;">TRAE 企业版</span>
                         </div>
                         <div id="gwAutoWb">
                             <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
@@ -987,6 +988,14 @@
                             </div>
                             <div class="mm-note" id="gwQoderLoginStatus" style="display:none;"></div>
                             <div class="mm-note" id="gwQoderHint"></div>
+                        </div>
+                        <div id="gwAutoTrae" style="display:none;">
+                            <div id="gwTraeCard" style="background:var(--glass-3);border:1px solid var(--glass-5);border-radius:10px;padding:12px;font-size:13px;line-height:2;color:var(--text-2);">加载中…</div>
+                            <div class="cert-btn-group" style="margin-top:8px;">
+                                <button class="btn-main" id="gwTraeSaveCred">🔑 粘贴凭据</button>
+                                <button class="btn-api" id="gwTraeRefresh">刷新状态</button>
+                            </div>
+                            <div class="mm-note">TRAE 企业版通道：粘贴账号的 refresh_token（可从 Trae 桌面端 / xdpool 登录流程获取），服务端自动换取并续期。</div>
                         </div>
                     </div>
                 </div>

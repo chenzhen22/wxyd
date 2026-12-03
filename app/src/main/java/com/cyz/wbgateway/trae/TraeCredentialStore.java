@@ -1,0 +1,164 @@
+package com.cyz.wbgateway.trae;
+
+import com.alibaba.fastjson2.JSONObject;
+import lombok.extern.slf4j.Slf4j;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * TRAE 凭据落盘：{@code data/trae/credential.json}（手动粘贴 refresh_token，wxyd 自行
+ * Exchange 换取 access_token）。结构与 Qoder device-auth.json 同模式（version/savedAtMs/payload）。
+ * <p>
+ * machineId / deviceId 首次生成后永久复用（设备指纹漂移是上游风控信号，绝不轮换）。
+ * refresh_token 属于秘密：本类所有日志不含任何 token 值。
+ */
+@Slf4j
+public final class TraeCredentialStore {
+
+    private TraeCredentialStore() {
+    }
+
+    /** 当前凭据（内存态，由 TraeClient 组装） */
+    public static class Credential {
+        public String accessToken = "";
+        public String refreshToken = "";
+        public long expiresAtMs;
+        public String uid = "";
+        public String nickname = "";
+        public String enterpriseId = "";
+        public String phone = "";
+        public String email = "";
+        public String machineId = "";
+        public String deviceId = "";
+
+        public boolean refreshable() {
+            return refreshToken != null && !refreshToken.isEmpty();
+        }
+    }
+
+    static Path storePath() {
+        return Paths.get(System.getProperty("user.dir"), "data", "trae", "credential.json");
+    }
+
+    /** 原子写凭据 payload（machineId/deviceId 缺失时首次生成并固定） */
+    public static synchronized void save(JSONObject payload) {
+        try {
+            if (isBlank(payload.getString("machineId"))) payload.put("machineId", randomHex(32));
+            if (isBlank(payload.getString("deviceId"))) payload.put("deviceId", randomHex(32));
+            JSONObject doc = new JSONObject();
+            doc.put("version", 1);
+            doc.put("savedAtMs", System.currentTimeMillis());
+            doc.put("payload", payload);
+            Path p = storePath();
+            Files.createDirectories(p.getParent());
+            Path tmp = p.resolveSibling(p.getFileName() + ".tmp");
+            Files.write(tmp, doc.toJSONString().getBytes(StandardCharsets.UTF_8));
+            Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (Exception e) {
+            throw new IllegalStateException("TRAE 凭据保存失败：" + brief(e.getMessage()), e);
+        }
+    }
+
+    /** 读凭据 payload（无文件/坏文件返回 null） */
+    public static synchronized JSONObject load() {
+        try {
+            Path p = storePath();
+            if (!Files.exists(p)) return null;
+            JSONObject doc = JSONObject.parseObject(new String(Files.readAllBytes(p), StandardCharsets.UTF_8));
+            return doc == null ? null : doc.getJSONObject("payload");
+        } catch (Exception e) {
+            log.warn("[TRAE] 读取凭据文件失败：{}", brief(e.getMessage()));
+            return null;
+        }
+    }
+
+    /** payload → Credential；expires_at 兼容三种形态（epoch ms > 1e12 / epoch 秒 / ISO 字符串） */
+    public static Credential fromPayload(JSONObject p) {
+        if (p == null) return null;
+        Credential c = new Credential();
+        c.accessToken = text(p, "access_token");
+        c.refreshToken = text(p, "refresh_token");
+        c.expiresAtMs = expiresAtMs(p);
+        c.uid = text(p, "uid");
+        c.nickname = text(p, "nickname");
+        c.enterpriseId = text(p, "enterprise_id");
+        c.phone = text(p, "phone");
+        c.email = text(p, "email");
+        c.machineId = text(p, "machineId");
+        c.deviceId = text(p, "deviceId");
+        return c;
+    }
+
+    /** Credential → payload（保存/merge 用） */
+    public static JSONObject toPayload(Credential c) {
+        JSONObject p = new JSONObject();
+        p.put("access_token", c.accessToken);
+        p.put("refresh_token", c.refreshToken);
+        p.put("expires_at", c.expiresAtMs);
+        p.put("uid", c.uid);
+        p.put("nickname", c.nickname);
+        p.put("enterprise_id", c.enterpriseId);
+        if (!isBlank(c.phone)) p.put("phone", c.phone);
+        if (!isBlank(c.email)) p.put("email", c.email);
+        p.put("machineId", c.machineId);
+        p.put("deviceId", c.deviceId);
+        return p;
+    }
+
+    static long expiresAtMs(JSONObject p) {
+        Object raw = p.get("expires_at");
+        if (raw instanceof Number) {
+            long v = ((Number) raw).longValue();
+            if (v > 0) return v > 1_000_000_000_000L ? v : v * 1000L;
+            return 0;
+        }
+        if (raw instanceof String && !((String) raw).isEmpty()) {
+            String s = ((String) raw).trim();
+            if (s.matches("\\d+")) {
+                long v = Long.parseLong(s);
+                return v > 1_000_000_000_000L ? v : v * 1000L;
+            }
+            try {
+                return Instant.parse(s).toEpochMilli();
+            } catch (Exception ignore) {
+            }
+            Matcher m = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2}:\\d{2})").matcher(s);
+            if (m.find()) {
+                try {
+                    return Instant.parse(m.group(1) + "T" + m.group(2) + "Z").toEpochMilli();
+                } catch (Exception ignore) {
+                }
+            }
+        }
+        return 0;
+    }
+
+    static String randomHex(int n) {
+        SecureRandom r = new SecureRandom();
+        StringBuilder sb = new StringBuilder(n);
+        for (int i = 0; i < n; i++) sb.append("0123456789abcdef".charAt(r.nextInt(16)));
+        return sb.toString();
+    }
+
+    static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
+    }
+
+    static String text(JSONObject p, String key) {
+        String v = p.getString(key);
+        return v == null ? "" : v.trim();
+    }
+
+    static String brief(String msg) {
+        String t = msg == null ? "" : msg.trim();
+        return t.length() > 200 ? t.substring(0, 200) : t;
+    }
+}

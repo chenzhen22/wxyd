@@ -699,7 +699,58 @@
             $(this).addClass('active');
             $('#gwAutoWb').toggle(tab === 'wb');
             $('#gwAutoQoder').toggle(tab === 'qoder');
+            $('#gwAutoTrae').toggle(tab === 'trae');
             if (tab === 'qoder') loadQoderCheckin();
+            if (tab === 'trae') loadTraeStatus();
+        });
+
+        /* ================= TRAE 企业版（手动粘贴凭据） ================= */
+
+        function fmtTraeCard(s) {
+            var lines = [];
+            if (!s.enabled) lines.push('⚠ TRAE 通道已禁用（wxyd.trae.enabled=false）');
+            if (!s.signedIn) {
+                lines.push('<span style="color:var(--text-5);">⚪ 未配置凭据</span>：点「🔑 粘贴凭据」输入账号的 refresh_token');
+            } else {
+                lines.push('账号：<b>' + esc(s.user || s.uid || '') + '</b>' + (s.enterpriseId ? '（企业 ' + esc(s.enterpriseId) + '）' : ''));
+                if (s.expiresAtMs) {
+                    var left = s.expiresAtMs - Date.now();
+                    var exp = left > 0 ? '<span style="color:#4ade80;">有效期至 ' + esc(fmtMs(s.expiresAtMs)) + '</span>'
+                        : '<span style="color:#f87171;">⚠ 已过期</span>';
+                    lines.push('令牌：' + exp);
+                } else {
+                    lines.push('令牌：<span style="color:var(--text-5);">有效期未知</span>');
+                }
+                if (typeof s.credits === 'number' && s.credits >= 0) {
+                    lines.push('企业额度剩余：<b style="color:var(--accent);">' + esc(s.credits) + '</b> credits');
+                }
+                if (s.refreshTokenDead) {
+                    lines.push('<span style="color:#f87171;">⛔ refresh_token 已失效，请重新粘贴</span>'
+                        + (s.refreshError ? '<br><span style="font-size:11px;color:var(--text-5);">' + esc(s.refreshError) + '</span>' : ''));
+                }
+            }
+            lines.push('模型：' + (s.models || 0) + ' 个（' + esc(s.catalogSource || 'fallback') + '）');
+            $('#gwTraeCard').html(lines.join('<br>'));
+        }
+
+        function loadTraeStatus() {
+            $.ajax({ url: 'gateway/admin/trae/status', type: 'GET', dataType: 'json', cache: false })
+                .done(function (res) {
+                    if (res.errorCode !== '000000') return;
+                    fmtTraeCard(res.body || {});
+                });
+        }
+
+        $('#gwTraeRefresh').off('click').on('click', loadTraeStatus);
+
+        $('#gwTraeSaveCred').off('click').on('click', function () {
+            var token = prompt('粘贴 TRAE 账号的 refresh_token：');
+            if (!token || !$.trim(token)) return;
+            postJSON('gateway/admin/trae/credential', { refreshToken: $.trim(token) }).done(function (res) {
+                if (res.errorCode !== '000000') { gwAlert(res.errorMsg || '凭据换取失败'); return; }
+                fmtTraeCard(res.body || {});
+                gwAlert('TRAE 凭据已更新');
+            }).fail(function () { gwAlert('凭据换取失败'); });
         });
 
         $('#gwQoderRefresh').off('click').on('click', loadQoderCheckin);

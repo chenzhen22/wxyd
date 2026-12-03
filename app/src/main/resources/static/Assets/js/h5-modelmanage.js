@@ -514,7 +514,8 @@
             '<div class="h5-mm-card"><div class="h5-mm-card-tit">积分自动化</div>' +
             '<div style="display:flex;gap:8px;margin-bottom:8px;">' +
             '<span class="h5-btn-ghost h5-btn-sm h5-auto-tab" data-tab="wb" style="border-color:var(--accent);color:var(--accent);">主账号池</span>' +
-            '<span class="h5-btn-ghost h5-btn-sm h5-auto-tab" data-tab="qoder">备用通道</span></div>' +
+            '<span class="h5-btn-ghost h5-btn-sm h5-auto-tab" data-tab="qoder">备用通道</span>' +
+            '<span class="h5-btn-ghost h5-btn-sm h5-auto-tab" data-tab="trae">TRAE 企业版</span></div>' +
             '<div id="h5MmAutoWb">' +
             '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;">' +
             '<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2);cursor:pointer;">' +
@@ -530,6 +531,12 @@
             '<span class="h5-btn-ghost h5-btn-sm" id="h5MmQoderLoginBtn">🌐 扫码/网页登录</span></div>' +
             '<div id="h5MmQoderLoginStatus" style="font-size:12px;color:var(--text-2);line-height:1.8;margin-top:6px;display:none;"></div>' +
             '<div id="h5MmQoderHint" style="font-size:11px;color:var(--text-5);margin-top:6px;"></div></div>' +
+            '<div id="h5MmAutoTrae" style="display:none;">' +
+            '<div id="h5MmTraeCard" style="background:var(--glass-3);border:1px solid var(--glass-5);border-radius:10px;padding:10px;font-size:12px;line-height:1.9;color:var(--text-2);">加载中…</div>' +
+            '<div style="display:flex;gap:8px;margin-top:8px;">' +
+            '<span class="h5-btn-primary h5-btn-sm" id="h5MmTraeSaveCred">🔑 粘贴凭据</span>' +
+            '<span class="h5-btn-ghost h5-btn-sm" id="h5MmTraeRefresh">刷新</span></div>' +
+            '<div style="font-size:11px;color:var(--text-5);margin-top:6px;">TRAE 企业版通道：粘贴 refresh_token，服务端自动换取并续期。</div></div>' +
             '</div></div>' +
             '</div>');
 
@@ -595,9 +602,55 @@
                 $(this).css({ 'border-color': 'var(--accent)', color: 'var(--accent)' });
                 $('#h5MmAutoWb').toggle(tab === 'wb');
                 $('#h5MmAutoQoder').toggle(tab === 'qoder');
+                $('#h5MmAutoTrae').toggle(tab === 'trae');
                 if (tab === 'qoder') loadQoderCheckin();
+                if (tab === 'trae') loadTraeStatus();
             });
             $('#h5MmQoderRefresh').off('click').on('click', loadQoderCheckin);
+
+            /* ================= TRAE 企业版（手动粘贴凭据） ================= */
+
+            function renderTraeStatus(s) {
+                s = s || {};
+                var lines = [];
+                if (!s.enabled) lines.push('⚠ TRAE 通道已禁用');
+                if (!s.signedIn) {
+                    lines.push('<span style="color:var(--text-5);">⚪ 未配置凭据</span>：点「粘贴凭据」输入 refresh_token');
+                } else {
+                    lines.push('账号：<b>' + esc(s.user || s.uid || '') + '</b>' + (s.enterpriseId ? '（企业 ' + esc(s.enterpriseId) + '）' : ''));
+                    if (s.expiresAtMs) {
+                        var left = s.expiresAtMs - Date.now();
+                        lines.push('令牌：' + (left > 0 ? '<span style="color:#4ade80;">至 ' + fmtMs(s.expiresAtMs) + '</span>' : '<span style="color:#f87171;">⚠ 已过期</span>'));
+                    }
+                    if (typeof s.credits === 'number' && s.credits >= 0) {
+                        lines.push('企业额度：<b style="color:var(--accent);">' + esc(s.credits) + '</b> credits');
+                    }
+                    if (s.refreshTokenDead) {
+                        lines.push('<span style="color:#f87171;">⛔ refresh_token 已失效，请重新粘贴</span>');
+                    }
+                }
+                lines.push('模型：' + (s.models || 0) + ' 个（' + esc(s.catalogSource || 'fallback') + '）');
+                $('#h5MmTraeCard').html(lines.join('<br>'));
+            }
+
+            function loadTraeStatus() {
+                $.ajax({ url: 'gateway/admin/trae/status', type: 'GET', dataType: 'json', cache: false })
+                    .done(function (res) {
+                        if (res.errorCode === '000000') renderTraeStatus(res.body);
+                    });
+            }
+
+            $('#h5MmTraeRefresh').off('click').on('click', loadTraeStatus);
+
+            $('#h5MmTraeSaveCred').off('click').on('click', function () {
+                var token = prompt('粘贴 TRAE 账号的 refresh_token：');
+                if (!token || !$.trim(token)) return;
+                postJSON('gateway/admin/trae/credential', { refreshToken: $.trim(token) }).done(function (res) {
+                    if (res.errorCode !== '000000') { toast(res.errorMsg || '凭据换取失败'); return; }
+                    renderTraeStatus(res.body);
+                    toast('TRAE 凭据已更新');
+                }).fail(function () { toast('凭据换取失败'); });
+            });
 
             /* Qoder device 登录：浏览器授权 + 2s 轮询 */
             var qoderLoginTimer = null;

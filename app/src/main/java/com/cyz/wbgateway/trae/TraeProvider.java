@@ -117,7 +117,7 @@ public class TraeProvider implements UpstreamProvider {
                 log.warn("[TRAE] 模型目录拉取异常：{}", e.getMessage());
             }
         }
-        if (fresh.getModels().isEmpty()) fresh = TraeCatalog.fallback();
+        if (fresh.getModels().isEmpty()) fresh = TraeCatalog.enterpriseFallback();
         cachedCatalog = fresh;
         catalogAt = System.currentTimeMillis();
         return fresh;

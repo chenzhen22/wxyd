@@ -5,8 +5,9 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-03（**新增 TRAE 企业版通道**：手动粘贴
-> refresh_token 凭据 + Exchange 轮换刷新 + SOLO 协议对话，provider=`trae-cn`，模型前缀 `trae:`；
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-03（**新增 TRAE 企业版通道**：手动粘贴凭据
+> （回调整段 URL/裸 JWT/refresh_token 三形态自动识别）+ 企业版 Exchange 轮换刷新 +
+> SOLO 协议对话，provider=`trae-cn`，模型前缀 `trae:`；企业版协议差异实测记录见第八节；
 > 此前 2026-11-30 同步 xdpool 3.0.7：Codex CLI 三条 11128 指纹改写、积分业务码 14018/14003
 > 优先匹配、风控码补 11141）。
 > 前次改动：用量表实际模型改记真实上游模型 + 账号池单账号启停开关 + 调用明细加 ID 列；
@@ -307,29 +308,51 @@ TTL 5 分钟重扫。
 
 ## 八、TRAE（企业版）通道的特殊之处
 
-`trae/` 包，2026-12-03 新增。单账号**手动凭据**：管理员在管理页粘贴账号的 `refresh_token`，
-wxyd 自行 Exchange 换 access_token 并落盘 `data/trae/credential.json`；无浏览器授权流程
-（结构上留了口子，后续可照 QoderDeviceLoginService 模式加）。协议照 xdpool
-`vendor/channel-pack/pack.js` 的 trae*.ts 整表搬运。
+`trae/` 包，2026-12-03 新增（同日实测打通企业版 glm-5.3 全链路）。单账号**手动凭据**：
+管理员在管理页粘贴凭据（三种形态自动识别：**IDE 登录回调整段 URL**（含 userJwt，最稳）/
+裸 JWT / refresh_token），wxyd 自行解析或 Exchange 并落盘 `data/trae/credential.json`；
+无浏览器授权流程（结构上留了口子，后续可照 QoderDeviceLoginService 模式加）。
+协议照 xdpool `vendor/channel-pack/pack.js` 的 trae*.ts + 企业版实测差异（见下）。
+
+### 企业版 vs 个人版实测差异（2026-12-03，重要）
+
+| 项 | 个人版（xdpool） | 企业版（实测，TenantID 439036672） |
+|------|------|------|
+| ExchangeToken | `api.trae.com.cn`，body 带 ClientID/ClientSecret:"-" | **`console.enterprise.trae.cn`，body 只有 `{RefreshToken}`**（响应信封 `{code:0,Data:{Token,RefreshToken,...}}`；code=30021=RT 失效） |
+| 控制台「个人令牌」页 | — | **签发的 API token 不能当 IDE 凭据**（batch_get_detail_param 实测 401） |
+| IDE 模型目录 | batch_get_detail_param 下发完整列表 | **企业租户返回空**——模型名直传，目录走内置表 `TraeCatalog.enterpriseFallback()`（glm-5.3/Doubao/Kimi/DeepSeek 等 16 个，channel=solo_agent） |
+| 模型名形态 | 目录 config_name | **个人目录大驼峰 Doubao 名 4001；小写 `glm-5.3` 实测可通**（真实上游 `ep-…` 端点） |
+| 对话 | 同端点同协议 | 同端点同 SOLO SSE；**必须带全套版本头（X-App-Version-Code 缺了报 4001 binding）**；4011 有时是参数错不是限流（换对模型名即通） |
+| refresh_token 生命周期 | 轮换 | 轮换（一次有效，换新必须回写）；**IDE 回调里的 userJwt.Token 直用 14 天**（payload.data.user_id/tob_tenant_id 可解析 uid/租户） |
 
 ### 端点与常量（`TraeClient`）
 
 | 项 | 值 |
 |------|------|
 | agentHost（对话/模型目录） | `https://trae-api-cn.mchost.guru` |
-| oauthHost（换 token/用户信息） | `https://api.trae.com.cn` |
+| entHost（企业版换 token） | `https://console.enterprise.trae.cn` |
+| oauthHost（个人版历史兼容） | `https://api.trae.com.cn` |
 | ugHost（企业额度） | `https://api.trae.cn` |
-| clientId | `en1oxy7wnw8j9n` |
+| clientId（个人版历史兼容） | `en1oxy7wnw8j9n` |
 | 对话 | `POST {agentHost}/api/agent/v3/llm_utils_chat`（SOLO SSE） |
-| 模型目录 | `POST {agentHost}/api/ide/v1/batch_get_detail_param` |
-| 换 token | `POST {oauthHost}/cloudide/api/v3/trae/oauth/ExchangeToken`，body `{ClientID, RefreshToken, ClientSecret:"-", UserID}` |
-| 用户信息 | `POST {oauthHost}/cloudide/api/v3/trae/GetUserInfo`（头带 `X-Cloudide-Token`） |
+| 模型目录 | `POST {agentHost}/api/ide/v1/batch_get_detail_param`（企业版恒空→内置表） |
+| 换 token（企业版） | `POST {entHost}/cloudide/api/v3/trae/oauth/ExchangeToken`，body `{RefreshToken}` |
 | 企业额度 | `POST {ugHost}/trae/api/v2/pay/ide_user_ent_usage`（`{require_usage:true,req_source:2}`），sum(资源包 credits_limit − used) |
 | 鉴权头 | `Authorization: Cloud-IDE-JWT <token>` + X-Uid/X-App-Id/X-Ide-Version(0.1.52)/X-App-Version-Code(20260811)/X-Device-Type:macos/X-OS-Version/X-Device-Brand/Request-Traffic-Type:prod/X-Machine-Id/X-Device-Id（`TraeClient.soloHeaders` 整表） |
 
+### 凭据形态识别（`TraeClient.exchangeFromInput`）
+
+1. `http` 开头 → IDE 回调整段 URL：解析 query 里 `userJwt`（`{Token,RefreshToken,TokenExpireAt}`，
+   取 Token 直用）/ `refreshToken` 参数 / `userInfo`（`UserID/Name/TenantID`，补 uid 昵称租户）；
+2. `eyJ` 开头 → 裸 JWT 直用：exp 从 payload 解析，uid/租户从 `data.user_id`/`data.tob_tenant_id`；
+3. 其它 → 企业版 Exchange（`{RefreshToken}`）轮换换取。
+
+JWT 直用模式没有 refresh_token（`refreshable=false`，status 里可见）：token 到期前管理页
+显示有效期，过期后需重新粘贴——**推荐粘回调整段 URL**（带 RefreshToken，可长期自续）。
+
 ### 关键行为
 
-- **refresh_token 轮换必须 merge 回写**：ExchangeToken 响应带新 refresh_token（轮换），
+- **refresh_token 轮换必须 merge 回写**：ExchangeToken 响应带新 refresh_token（轮换，一次有效），
   刷新后 `TraeCredentialStore.save()` 整份覆盖落盘；只覆盖 access/refresh/expires，
   uid/nickname/enterprise/machine/device 保留（丢 refresh = 下次刷新死）。
 - **machineId/deviceId 首次生成后永久复用**（32 位 hex 随机，存进凭据文件）——设备指纹
@@ -342,8 +365,9 @@ wxyd 自行 Exchange 换 access_token 并落盘 `data/trae/credential.json`；�
 - **模型目录**：`batch_get_detail_param` 按 15 条通道白名单（`solo_agent` > `solo_work_lite`
   > … 顺序即优先级）合并同名模型（取 rank 最小）；过滤 `usage≠chat_completion` /
   `config_switch=false` / `is_invisible_to_user=true` / `is_custom_model=true`。
-  live 缓存 10min、**空结果也缓存 30s**（未登录时每次列模型都打 HTTP 的 xdpool 教训），
-  失败退 17 条兜底表（xdpool 28 条去掉 isHidden）。
+  live 缓存 10min、**空结果也缓存 30s**（未登录时每次列模型都打 HTTP 的 xdpool 教训）。
+  **企业租户 live 恒空 → 退企业内置表** `enterpriseFallback()`（16 个模型，channel=solo_agent，
+  实测 glm-5.3 可通）；个人版兼容场景退 xdpool 17 条兜底表。
 - **企业版无免费模型**：`TraeCatalog.freeIds()` 恒空——静默映射（开关关）不会把流量导到
   TRAE；目录里 creditsRate=0 的模型也不标免费，避免企业额度被当免费额度消耗。
 - **Max 模式（1M 上下文）**：仅当目录条目 `display_config.max_mode===true` 才在请求体追加
@@ -370,7 +394,7 @@ wxyd 自行 Exchange 换 access_token 并落盘 `data/trae/credential.json`；�
 
 | 端点 | 用途 |
 |------|------|
-| `POST gateway/admin/trae/credential` | 粘贴 refresh_token（body `{refreshToken}`）→ Exchange+GetUserInfo+落盘，立即生效 |
+| `POST gateway/admin/trae/credential` | 粘贴凭据（body `{refreshToken}`，三种形态自动识别）→ 解析/Exchange+落盘，立即生效 |
 | `GET gateway/admin/trae/status` | 登录态/uid/企业ID/额度/目录来源/refreshTokenDead |
 | `POST gateway/admin/trae/models/refresh` | 清目录缓存重拉 |
 

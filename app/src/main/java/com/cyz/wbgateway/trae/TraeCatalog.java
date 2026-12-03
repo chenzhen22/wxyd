@@ -170,6 +170,33 @@ public class TraeCatalog implements ModelCatalog {
             {"aquila", "Aquila"},
     };
 
+    /**
+     * 企业版内置模型表（2026-12-03 实测）：
+     * 企业租户的 batch_get_detail_param 返回<b>空</b>——模型名直传，不走目录下发。
+     * 表名取自企业登录的 Trae 桌面端 model_list_map（solo_agent 通道，TenantID 439036672）。
+     * 实测 glm-5.3 可通（真实上游 ep-…）；个人目录的 Doubao 大驼峰名在租户侧 4001，
+     * 故保留桌面端记录的原名形态（如 doubao-seed-2.1-pro 小写），接入失败的管理员可
+     * 用 models/refresh 重试或反馈修正表。
+     */
+    private static final String[][] ENTERPRISE_FALLBACK = {
+            {"glm-5.3", "GLM-5.3"},
+            {"glm-5.3-flashx", "GLM-5.3-FlashX"},
+            {"Doubao-Seed-Evolving", "Doubao-Seed-Evolving"},
+            {"doubao-seed-2.1-pro", "Doubao Seed 2.1 Pro"},
+            {"doubao-seed-2.1-turbo", "Doubao Seed 2.1 Turbo"},
+            {"Doubao_1_6", "Doubao-Seed-Code"},
+            {"kimi-k3.1-pro", "Kimi K3.1 Pro"},
+            {"kimi-k2.8-preview", "Kimi K2.8 Preview"},
+            {"kimi-k2.7-code", "Kimi K2.7 Code"},
+            {"kimi-k2.6", "Kimi K2.6"},
+            {"DeepSeek-V4.1-Flash-1017", "DeepSeek V4.1 Flash"},
+            {"DeepSeek-V4-Pro-Official", "DeepSeek V4 Pro 正式版"},
+            {"minimax-m3", "MiniMax M3"},
+            {"sagitta", "Sagitta"},
+            {"aquila", "Aquila"},
+            {"custom_gemini-3", "Gemini 3.1 Pro Preview"},
+    };
+
     public static TraeCatalog fallback() {
         List<ModelInfo> out = new ArrayList<>();
         for (String[] row : FALLBACK) {
@@ -182,6 +209,21 @@ public class TraeCatalog implements ModelCatalog {
             out.add(m);
         }
         return new TraeCatalog(out, "fallback");
+    }
+
+    /** 企业版目录：live 拉取为空时用企业内置表（channel=solo_agent，实测可通） */
+    public static TraeCatalog enterpriseFallback() {
+        List<ModelInfo> out = new ArrayList<>();
+        for (String[] row : ENTERPRISE_FALLBACK) {
+            ModelInfo m = new ModelInfo();
+            m.id = row[0];
+            m.name = row[1];
+            m.channel = "solo_agent";
+            m.contextWindow = 200_000L;
+            m.maxOutputTokens = 32_000L;
+            out.add(m);
+        }
+        return new TraeCatalog(out, "enterprise-fallback");
     }
 
     /* ==================== ModelCatalog ==================== */

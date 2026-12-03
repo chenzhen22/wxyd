@@ -43,15 +43,19 @@ public class TraeAdminController {
         if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
         Map<String, Object> body = (req != null && req.getBody() instanceof Map)
                 ? (Map<String, Object>) req.getBody() : new LinkedHashMap<>();
-        String refreshToken = body.get("refreshToken") == null ? "" : String.valueOf(body.get("refreshToken"));
+        // 凭据输入三种形态皆可：IDE 回调整段 URL / 裸 JWT / refresh_token（自动识别）
+        String credentialInput = body.get("refreshToken") == null ? "" : String.valueOf(body.get("refreshToken"));
+        if (credentialInput.isEmpty() && body.get("credential") != null) {
+            credentialInput = String.valueOf(body.get("credential"));
+        }
         try {
-            TraeCredentialStore.Credential c = traeClient.exchangeFromRefreshToken(refreshToken);
+            TraeCredentialStore.Credential c = traeClient.exchangeFromInput(credentialInput);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("signedIn", true);
             out.put("uid", c.uid);
             out.put("user", c.nickname.isEmpty() ? c.uid : c.nickname);
             out.put("enterpriseId", c.enterpriseId);
-            log.info("[TRAE] 管理员粘贴凭据成功：uid={} enterprise={}", c.uid, c.enterpriseId);
+            log.info("[TRAE] 管理员粘贴凭据成功：uid={} tenant={}", c.uid, c.enterpriseId);
             result.setBody(traeClient.status());
         } catch (IllegalStateException e) {
             result.setErrorEnum(ErrorEnum.ERROR000015);

@@ -744,7 +744,7 @@
         $('#gwTraeRefresh').off('click').on('click', loadTraeStatus);
 
         $('#gwTraeSaveCred').off('click').on('click', function () {
-            var token = prompt('粘贴 TRAE 账号的 refresh_token：');
+            var token = prompt('粘贴 TRAE 企业版凭据：IDE 登录回调的整段 URL（最稳）/ 裸 JWT / refresh_token');
             if (!token || !$.trim(token)) return;
             postJSON('gateway/admin/trae/credential', { refreshToken: $.trim(token) }).done(function (res) {
                 if (res.errorCode !== '000000') { gwAlert(res.errorMsg || '凭据换取失败'); return; }

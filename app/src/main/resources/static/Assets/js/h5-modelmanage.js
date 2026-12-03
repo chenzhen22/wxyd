@@ -536,7 +536,7 @@
             '<div style="display:flex;gap:8px;margin-top:8px;">' +
             '<span class="h5-btn-primary h5-btn-sm" id="h5MmTraeSaveCred">🔑 粘贴凭据</span>' +
             '<span class="h5-btn-ghost h5-btn-sm" id="h5MmTraeRefresh">刷新</span></div>' +
-            '<div style="font-size:11px;color:var(--text-5);margin-top:6px;">TRAE 企业版通道：粘贴 refresh_token，服务端自动换取并续期。</div></div>' +
+            '<div style="font-size:11px;color:var(--text-5);margin-top:6px;">TRAE 企业版通道：粘贴回调整段 URL / 裸 JWT / refresh_token（自动识别），服务端自动续期。</div></div>' +
             '</div></div>' +
             '</div>');
 
@@ -643,7 +643,7 @@
             $('#h5MmTraeRefresh').off('click').on('click', loadTraeStatus);
 
             $('#h5MmTraeSaveCred').off('click').on('click', function () {
-                var token = prompt('粘贴 TRAE 账号的 refresh_token：');
+                var token = prompt('粘贴 TRAE 企业版凭据：回调整段 URL / 裸 JWT / refresh_token');
                 if (!token || !$.trim(token)) return;
                 postJSON('gateway/admin/trae/credential', { refreshToken: $.trim(token) }).done(function (res) {
                     if (res.errorCode !== '000000') { toast(res.errorMsg || '凭据换取失败'); return; }

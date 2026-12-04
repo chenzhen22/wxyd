@@ -487,7 +487,13 @@
             '<textarea id="h5MmFallback" spellcheck="false" style="width:100%;box-sizing:border-box;min-height:80px;padding:10px;border-radius:10px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.7;"></textarea>' +
             '<div id="h5MmFallbackHint" style="font-size:11px;color:var(--text-5);line-height:1.8;margin:6px 0;"></div>' +
             '<div style="display:flex;gap:8px;"><span class="h5-btn-primary h5-btn-sm" id="h5MmFallbackSave">保存兜底</span>' +
-            '<span class="h5-btn-ghost h5-btn-sm" id="h5MmFallbackClear">清空</span></div></div></div>' +
+            '<span class="h5-btn-ghost h5-btn-sm" id="h5MmFallbackClear">清空</span></div></div>' +
+            '<div class="h5-mm-card"><div class="h5-mm-card-tit">账号最优先</div>' +
+            '<div style="font-size:11px;color:var(--text-5);line-height:1.7;margin-bottom:6px;">路由时优先使用指定通道的账号（可用通道才有资格置顶）：trae-cn = TRAE 企业版 · qoder-cn = Qoder · workbuddy = 主账号池。留空 = 自动排序。</div>' +
+            '<textarea id="h5MmPriorityProviders" spellcheck="false" style="width:100%;box-sizing:border-box;min-height:64px;padding:10px;border-radius:10px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.7;"></textarea>' +
+            '<div id="h5MmPriorityProvidersHint" style="font-size:11px;color:var(--text-5);line-height:1.8;margin:6px 0;"></div>' +
+            '<div style="display:flex;gap:8px;"><span class="h5-btn-primary h5-btn-sm" id="h5MmPriorityProvidersSave">保存优先</span>' +
+            '<span class="h5-btn-ghost h5-btn-sm" id="h5MmPriorityProvidersClear">清空</span></div></div></div>' +
 
             '<div class="h5-mm-panel" data-panel="keys">' +
             '<div class="h5-mm-card"><div class="h5-mm-card-tit">全部用户 Key</div>' +
@@ -748,6 +754,44 @@
                     if (res.errorCode !== '000000') { toast(res.errorMsg || '操作失败'); return; }
                     renderFallbackModels(res.body);
                     toast('已清空兜底模型');
+                }).fail(function () { toast('操作失败'); });
+            });
+
+            /* ================= 账号最优先（provider 置顶） ================= */
+
+            function renderPriorityProviders(b) {
+                b = b || {};
+                $('#h5MmPriorityProviders').val((b.manual || []).join('\n'));
+                var known = b.known || [], manual = b.manual || [];
+                var nameOf = {};
+                known.forEach(function (k) { nameOf[k.id] = k.name; });
+                $('#h5MmPriorityProvidersHint').html(manual.length
+                    ? '当前生效：' + manual.map(function (id) { return esc(nameOf[id] || id); }).join(' → ')
+                    : '未配置，自动排序');
+            }
+
+            function loadPriorityProviders() {
+                $.ajax({ url: 'gateway/admin/priority-providers', type: 'GET', dataType: 'json', cache: false })
+                    .done(function (res) {
+                        if (res.errorCode === '000000') renderPriorityProviders(res.body);
+                    });
+            }
+            loadPriorityProviders();
+
+            $('#h5MmPriorityProvidersSave').off('click').on('click', function () {
+                var lines = ($('#h5MmPriorityProviders').val() || '').split(/\r?\n/)
+                    .map(function (s) { return $.trim(s); }).filter(function (s) { return !!s; });
+                postJSON('gateway/admin/priority-providers', { list: lines }).done(function (res) {
+                    if (res.errorCode !== '000000') { toast(res.errorMsg || '保存失败'); return; }
+                    renderPriorityProviders(res.body);
+                    toast('账号最优先已保存');
+                }).fail(function () { toast('保存失败'); });
+            });
+            $('#h5MmPriorityProvidersClear').off('click').on('click', function () {
+                postJSON('gateway/admin/priority-providers', { list: [] }).done(function (res) {
+                    if (res.errorCode !== '000000') { toast(res.errorMsg || '操作失败'); return; }
+                    renderPriorityProviders(res.body);
+                    toast('已清空，恢复自动排序');
                 }).fail(function () { toast('操作失败'); });
             });
 

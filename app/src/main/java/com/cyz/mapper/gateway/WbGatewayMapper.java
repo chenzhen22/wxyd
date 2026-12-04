@@ -46,6 +46,11 @@ public interface WbGatewayMapper {
 
     int updateFallbackModels(@Param("fallbackModels") String fallbackModels);
 
+    /** provider 最优先（逗号分隔 provider id，如 trae-cn；空=按可用性自动排序） */
+    String queryPriorityProviders();
+
+    int updatePriorityProviders(@Param("priorityProviders") String priorityProviders);
+
     /** Qoder 每日自动签到开关（1=开 0=关） */
     Integer queryQoderAutoCheckin();
 

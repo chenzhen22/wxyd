@@ -110,6 +110,8 @@ public class WbGatewayChatService {
         // 免费模型优先级：管理员手动配置优先，未配置/全部失效则按目录自动顺序
         String freePriority = wbGatewayMapper.queryFreePriority();
         String fallbackCsv = wbGatewayMapper.queryFallbackModels();
+        // provider 最优先：管理员配置的 provider（如 trae-cn）在可用前提下排最前（2026-12-04）
+        String priorityProvidersCsv = wbGatewayMapper.queryPriorityProviders();
 
         List<String> chain = new ArrayList<>();
         String publicModel;
@@ -212,6 +214,8 @@ public class WbGatewayChatService {
         }
         // 手里有更靠前模型的 provider 先上（同等条件下保留原可用性排序）
         candidates.sort(Comparator.comparingInt(p -> firstChainIndex(p, chain, catalog)));
+        // provider 最优先：管理员指定顺序的 provider 置顶（保持组内原有排序，稳定排序不受影响）
+        applyPriorityProviders(candidates, priorityProvidersCsv);
         UpstreamProvider provider = null;
         List<String> nativeChain = null;
         UpstreamProvider.ProviderStream stream = null;
@@ -462,6 +466,23 @@ public class WbGatewayChatService {
             if (nativeId != null) return i;
         }
         return Integer.MAX_VALUE;
+    }
+
+    /**
+     * provider 最优先（2026-12-04）：管理员配置的 provider id（逗号分隔，如 trae-cn）置顶。
+     * 只对**可用**的 provider 生效（不可用的不提前，避免挡住其它可用通道）；
+     * 优先组内保持原有可用性排序。
+     */
+    private static void applyPriorityProviders(List<UpstreamProvider> candidates, String csv) {
+        if (csv == null || csv.trim().isEmpty()) return;
+        List<String> priority = com.cyz.wbgateway.provider.FreePriority.parse(csv);
+        if (priority.isEmpty()) return;
+        candidates.sort(Comparator.comparingInt(p -> {
+            boolean usable = p.usableAccountCount() > 0 && p.remainingCredits() != 0;
+            if (!usable) return Integer.MAX_VALUE - 1;   // 不可用：仍排在可用非优先之后
+            int idx = priority.indexOf(p.id());
+            return idx < 0 ? Integer.MAX_VALUE : idx;
+        }));
     }
 
     /** 对外应答脱敏：任何上游厂商信息都不出现在返回给客户端的内容里 */

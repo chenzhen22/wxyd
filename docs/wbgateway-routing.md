@@ -5,9 +5,10 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-03（**新增 TRAE 企业版通道**：手动粘贴凭据
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-04（**新增 TRAE 企业版通道**：手动粘贴凭据
 > （回调整段 URL/裸 JWT/refresh_token 三形态自动识别）+ 企业版 Exchange 轮换刷新 +
 > SOLO 协议对话，provider=`trae-cn`，模型前缀 `trae:`；企业版协议差异实测记录见第八节；
+> 2026-12-04 补：`priority_providers` 账号最优先配置（V34）+ TRAE 展示链 byId 匹配修复；
 > 此前 2026-11-30 同步 xdpool 3.0.7：Codex CLI 三条 11128 指纹改写、积分业务码 14018/14003
 > 优先匹配、风控码补 11141）。
 > 前次改动：用量表实际模型改记真实上游模型 + 账号池单账号启停开关 + 调用明细加 ID 列；
@@ -90,6 +91,7 @@ ProviderRegistry  resolve() / candidates()
 | `model_switch` 模型开关 | **开** = 用户自选模型；**关** = 静默映射到免费模型 |
 | `free_priority` 免费优先级 | 逗号分隔的手动模型顺序，管理员可控 |
 | `fallback_models` 兜底模型 | 逗号分隔的付费模型顺序；请求模型与免费模型都失败后的最后手段，空=不启用（2026-10-30） |
+| `priority_providers` 账号最优先 | 逗号分隔的 provider id（如 `trae-cn`）；候选排序后把配置的**可用** provider 置顶（组内保持可用性排序），空=自动（2026-12-04，V34 迁移） |
 
 **Key 级覆盖优先**（`WbGatewayChatService.java:82-85`）：
 
@@ -196,12 +198,20 @@ if (!switchOn) {                                       // 静默模式：追加�
     for (p : providers.candidates(null)) if (!candidates.contains(p)) candidates.add(p);
     candidates.sort(按 firstChainIndex);               // 手里有更靠前免费模型的先上
 }
+applyPriorityProviders(candidates, priorityProvidersCsv);  // 账号最优先（2026-12-04）：
+    // 管理员配置的 provider（如 trae-cn）若可用 → 置顶（组内保持可用性排序）；
+    // 不可用的不给优先（MAX_VALUE-1 < 可用非优先的 MAX_VALUE），不会挡住其它可用通道
 ```
 
 然后**逐个 provider 尝试**，把展示链翻译成该 provider 的原生链
 （`catalog.nativeIdFor(display, p.id())`，缺失时退回 `p.catalog().match()`）。
 某个 provider 连这些模型都没有 → 用它自己的免费模型接住（连免费模型都没有就不参与兜底，
 不再退默认付费模型）。
+
+**TRAE 接展示链的注意点（2026-12-04 修）**：合并目录的展示 id 无前缀（如 `glm-5.3`，
+WorkBuddy/Qoder 无前缀优先展示），`TraeProvider.open()` 用 `catalog.byId()`（内部去前缀）
+匹配而不是 `owns()` 过滤——否则 `owns("glm-5.3")=false` 会把 TRAE 挡在候选链外，
+只有显式写 `trae:glm-5.3` 才接得到。上游 `config_name` 发的是**去前缀裸名**（`glm-5.3`）。
 
 **失败重试的 kind 判定**（`WbGatewayChatService.java:208-214`）：
 

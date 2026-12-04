@@ -202,8 +202,14 @@ public class TraeProvider implements UpstreamProvider {
             throw new WbUpstreamException(WbUpstreamException.KIND_SESSION_DEAD, 401,
                     "登录态失效，请在管理页重新粘贴凭据");
         }
+        TraeCatalog cat = (TraeCatalog) catalog();
+        // 链里可能是合并目录的展示 id（无前缀，如 glm-5.3）也可能是带前缀的 trae:glm-5.3；
+        // 用 byId（内部去前缀）匹配而不是 owns() 过滤——否则无前缀的展示 id 全被拒，
+        // TRAE 只能接 trae: 开头的请求，进不了合并目录的候选链。
         List<String> owned = new ArrayList<>();
-        for (String id : chain) if (owns(id)) owned.add(id);
+        for (String id : chain) {
+            if (cat.byId(id) != null) owned.add(id);
+        }
         if (owned.isEmpty()) {
             throw new WbUpstreamException(WbUpstreamException.KIND_CLIENT, 400, "没有可用的 TRAE 模型");
         }
@@ -213,7 +219,6 @@ public class TraeProvider implements UpstreamProvider {
         } catch (Exception e) {
             throw new WbUpstreamException(WbUpstreamException.KIND_CLIENT, 400, "请求体不是合法 JSON");
         }
-        TraeCatalog cat = (TraeCatalog) catalog();
         List<TraeCatalog.ModelInfo> candidates = new ArrayList<>();
         for (String id : owned) {
             TraeCatalog.ModelInfo info = cat.byId(id);

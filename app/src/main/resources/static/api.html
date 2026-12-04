@@ -889,6 +889,16 @@
                             <button class="btn-api" id="gwFallbackClear">清空</button>
                         </div>
                     </div>
+                    <div class="mm-card">
+                        <div class="mm-card-tit">账号最优先 <small>路由时优先使用指定通道的账号</small></div>
+                        <div class="mm-note" style="margin-top:0;margin-bottom:8px;">每行一个通道 id（可用通道才有资格置顶）：trae-cn = TRAE 企业版 · qoder-cn = Qoder · workbuddy = WorkBuddy 主账号池。留空 = 按可用性自动排序（免费 &gt; 积分先到期 &gt; 账号多）。</div>
+                        <textarea id="gwPriorityProviders" spellcheck="false" placeholder="每行一个通道 id，如：&#10;trae-cn" style="width:100%;box-sizing:border-box;min-height:72px;padding:10px;border-radius:10px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.7;"></textarea>
+                        <div id="gwPriorityProvidersHint" class="mm-note" style="margin:8px 0;line-height:1.8;"></div>
+                        <div class="cert-btn-group">
+                            <button class="btn-main" id="gwPriorityProvidersSave">保存优先</button>
+                            <button class="btn-api" id="gwPriorityProvidersClear">清空</button>
+                        </div>
+                    </div>
 
                 <div class="mm-panel" data-panel="keys">
                     <div class="mm-card">

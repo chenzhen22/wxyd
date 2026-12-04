@@ -88,6 +88,14 @@
 		update `wb_gateway_config` set `fallback_models`=#{fallbackModels} where `id`=1
 	</update>
 
+	<select id="queryPriorityProviders" resultType="String">
+		select `priority_providers` from `wb_gateway_config` where `id`=1
+	</select>
+
+	<update id="updatePriorityProviders">
+		update `wb_gateway_config` set `priority_providers`=#{priorityProviders} where `id`=1
+	</update>
+
 	<select id="queryQoderAutoCheckin" resultType="Integer">
 		select `qoder_auto_checkin` from `wb_gateway_config` where `id`=1
 	</select>

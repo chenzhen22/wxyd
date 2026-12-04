@@ -245,6 +245,7 @@
             loadAutomation();
             loadFreePriority();
             loadFallbackModels();
+            loadPriorityProviders();
             loadQoderCheckin();
             $.getJSON('gateway/admin/models').done(function (r2) {
                 if (r2.errorCode !== '000000') return;
@@ -356,6 +357,28 @@
             .done(function (res) {
                 if (res.errorCode !== '000000') return;
                 renderFreePriority(res.body);
+            });
+    }
+
+    /* ================= 管理员：账号最优先（provider 置顶） ================= */
+
+    function renderPriorityProviders(b) {
+        b = b || {};
+        $('#gwPriorityProviders').val((b.manual || []).join('\n'));
+        var known = b.known || [], manual = b.manual || [];
+        var nameOf = {};
+        known.forEach(function (k) { nameOf[k.id] = k.name; });
+        var html = manual.length
+            ? '当前生效：' + manual.map(function (id) { return esc(nameOf[id] || id) + '（' + esc(id) + '）'; }).join(' → ')
+            : '未配置，按可用性自动排序';
+        $('#gwPriorityProvidersHint').html(html);
+    }
+
+    function loadPriorityProviders() {
+        $.ajax({ url: 'gateway/admin/priority-providers', type: 'GET', dataType: 'json', cache: false })
+            .done(function (res) {
+                if (res.errorCode !== '000000') return;
+                renderPriorityProviders(res.body);
             });
     }
 
@@ -848,6 +871,24 @@
                 if (res.errorCode !== '000000') { gwAlert(res.errorMsg || '操作失败'); return; }
                 renderFallbackModels(res.body);
                 gwAlert('已清空兜底模型');
+            }).fail(function () { gwAlert('操作失败'); });
+        });
+
+        $('#gwPriorityProvidersSave').off('click').on('click', function () {
+            var lines = ($('#gwPriorityProviders').val() || '').split(/\r?\n/)
+                .map(function (s) { return $.trim(s); }).filter(function (s) { return !!s; });
+            postJSON('gateway/admin/priority-providers', { list: lines }).done(function (res) {
+                if (res.errorCode !== '000000') { gwAlert(res.errorMsg || '保存失败'); return; }
+                renderPriorityProviders(res.body);
+                gwAlert('账号最优先已保存');
+            }).fail(function () { gwAlert('保存失败'); });
+        });
+
+        $('#gwPriorityProvidersClear').off('click').on('click', function () {
+            postJSON('gateway/admin/priority-providers', { list: [] }).done(function (res) {
+                if (res.errorCode !== '000000') { gwAlert(res.errorMsg || '操作失败'); return; }
+                renderPriorityProviders(res.body);
+                gwAlert('已清空，恢复自动排序');
             }).fail(function () { gwAlert('操作失败'); });
         });
 

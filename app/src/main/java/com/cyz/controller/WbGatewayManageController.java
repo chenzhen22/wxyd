@@ -312,6 +312,49 @@ public class WbGatewayManageController {
         return result;
     }
 
+    /* ==================== provider 最优先（2026-12-04） ==================== */
+
+    /** provider 最优先（仅管理员）：路由时把配置的 provider 置顶（可用前提下） */
+    @GetMapping("gateway/admin/priority-providers")
+    public Result priorityProviders(HttpSession session) {
+        Result result = Result.getInstance();
+        if (!isAdmin(session)) return result.setErrorEnum(com.cyz.constant.ErrorEnum.ERROR000014);
+        String csv = wbGatewayMapper.queryPriorityProviders();
+        List<Map<String, String>> known = new ArrayList<>();
+        for (com.cyz.wbgateway.provider.UpstreamProvider p : providers.all()) {
+            Map<String, String> m = new HashMap<>();
+            m.put("id", p.id());
+            m.put("name", p.displayName());
+            known.add(m);
+        }
+        Map<String, Object> body = new HashMap<>();
+        body.put("known", known);
+        body.put("manual", com.cyz.wbgateway.provider.FreePriority.parse(csv));
+        result.setBody(body);
+        return result;
+    }
+
+    /** 保存 provider 最优先（逗号分隔或数组；留空=按可用性自动排序） */
+    @PostMapping("gateway/admin/priority-providers")
+    public Result savePriorityProviders(@RequestBody(required = false) Result req, HttpSession session) {
+        Result result = Result.getInstance();
+        if (!isAdmin(session)) return result.setErrorEnum(com.cyz.constant.ErrorEnum.ERROR000014);
+        Object raw = body(req).get("list");
+        List<String> items = new ArrayList<>();
+        if (raw instanceof List) {
+            for (Object o : (List<?>) raw) if (o != null) items.add(String.valueOf(o).trim());
+        } else if (raw != null) {
+            items = com.cyz.wbgateway.provider.FreePriority.parse(String.valueOf(raw));
+        }
+        List<String> clean = new ArrayList<>();
+        for (String s : items) if (!s.isEmpty() && !clean.contains(s)) clean.add(s);
+        String csv = String.join(",", clean);
+        wbGatewayMapper.updatePriorityProviders(csv);
+        log.info("[WBGATEWAY] provider 最优先已更新：{}（by user {}）", csv, userId(session));
+        result.setBody(priorityProviders(session).getBody());
+        return result;
+    }
+
     /** 目录全量视图（含免费标记，仅管理员——用于核对开关映射目标） */
     @GetMapping("gateway/admin/models")
     public Result adminModels(HttpSession session) {

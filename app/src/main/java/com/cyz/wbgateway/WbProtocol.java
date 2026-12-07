@@ -340,21 +340,26 @@ public final class WbProtocol {
         }
 
         JSONArray tools = body.getJSONArray("tools");
-        if (tools != null && !tools.isEmpty()) {
+        JSONArray rawTools = body.getJSONArray("_wb_raw_tools");
+        if ((tools != null && !tools.isEmpty()) || (rawTools != null && !rawTools.isEmpty())) {
             JSONArray outTools = new JSONArray();
-            for (Object o : tools) {
-                if (!(o instanceof JSONObject)) continue;
-                JSONObject t = (JSONObject) o;
-                JSONObject fn = new JSONObject();
-                fn.put("name", t.getString("name"));
-                fn.put("description", t.getString("description") == null ? "" : t.getString("description"));
-                Object schema = t.get("input_schema");
-                fn.put("parameters", schema instanceof JSONObject ? schema : defaultSchema());
-                JSONObject tool = new JSONObject();
-                tool.put("type", "function");
-                tool.put("function", fn);
-                outTools.add(tool);
+            if (tools != null) {
+                for (Object o : tools) {
+                    if (!(o instanceof JSONObject)) continue;
+                    JSONObject t = (JSONObject) o;
+                    JSONObject fn = new JSONObject();
+                    fn.put("name", t.getString("name"));
+                    fn.put("description", t.getString("description") == null ? "" : t.getString("description"));
+                    Object schema = t.get("input_schema");
+                    fn.put("parameters", schema instanceof JSONObject ? schema : defaultSchema());
+                    JSONObject tool = new JSONObject();
+                    tool.put("type", "function");
+                    tool.put("function", fn);
+                    outTools.add(tool);
+                }
             }
+            // 透传服务端内置工具（如 web_search）——上游不支持则该工具被忽略，不影响其它工具
+            if (rawTools != null) outTools.addAll(rawTools);
             out.put("tools", outTools);
             Object choice = mapToolChoice(body.getJSONObject("tool_choice"));
             if (choice != null) out.put("tool_choice", choice);
@@ -392,16 +397,22 @@ public final class WbProtocol {
             out.put("stop_sequences", arr);
         }
 
-        // tools: function 规格 -> Anthropic tool 定义
+        // tools: function 规格 -> Anthropic tool 定义；
+        // 非 function 类型（如 GLM 服务端联网检索 {"type":"web_search",...}）不在此转换，
+        // 原样存入 _wb_raw_tools，由 toOpenAIRequest 透传给上游（上游不支持则由其自行忽略）。
         JSONArray tools = raw.getJSONArray("tools");
         if (tools != null && !tools.isEmpty()) {
             JSONArray outTools = new JSONArray();
+            JSONArray rawTools = new JSONArray();
             for (Object o : tools) {
                 if (!(o instanceof JSONObject)) continue;
                 JSONObject t = (JSONObject) o;
                 JSONObject f = t.getJSONObject("function") != null ? t.getJSONObject("function")
                         : ("function".equals(t.getString("type")) ? t : null);
-                if (f == null || f.getString("name") == null) continue;
+                if (f == null || f.getString("name") == null) {
+                    rawTools.add(t); // 服务端内置工具：原样透传
+                    continue;
+                }
                 JSONObject tool = new JSONObject();
                 tool.put("name", f.getString("name"));
                 tool.put("description", f.getString("description") == null ? "" : f.getString("description"));
@@ -411,6 +422,7 @@ public final class WbProtocol {
                 outTools.add(tool);
             }
             if (!outTools.isEmpty()) out.put("tools", outTools);
+            if (!rawTools.isEmpty()) out.put("_wb_raw_tools", rawTools);
         }
         // tool_choice 摊平
         Object tc = raw.get("tool_choice");

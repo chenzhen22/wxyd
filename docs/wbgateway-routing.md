@@ -8,7 +8,10 @@
 > 文档基于 `V4.0` 分支、代码版本截至 2026-12-04（**新增 TRAE 企业版通道**：手动粘贴凭据
 > （回调整段 URL/裸 JWT/refresh_token 三形态自动识别）+ 企业版 Exchange 轮换刷新 +
 > SOLO 协议对话，provider=`trae-cn`，模型前缀 `trae:`；企业版协议差异实测记录见第八节；
-> 2026-12-04 补：`priority_providers` 账号最优先配置（V34）+ TRAE 展示链 byId 匹配修复；
+> 2026-12-04 补：`priority_providers` 账号最优先配置（V34）+ TRAE 展示链 byId 匹配修复 +
+> 企业额度查询补带 soloHeaders 鉴权（原 401 恒显「额度未知」）+
+> 账号池展示行启停：勾选框/开关只对 WorkBuddy 池账号（removable 标记）渲染，
+> Qoder/TRAE 展示行不支持启停，`pool/enabled` 对非池 id 返回「账号不在池中」而非「无权操作」；
 > 此前 2026-11-30 同步 xdpool 3.0.7：Codex CLI 三条 11128 指纹改写、积分业务码 14018/14003
 > 优先匹配、风控码补 11141）。
 > 前次改动：用量表实际模型改记真实上游模型 + 账号池单账号启停开关 + 调用明细加 ID 列；
@@ -274,7 +277,11 @@ system 与 assistant 内容（支持 content 数组块）；仍被拦时 provide
 关闭后 `pick()` / `available()` 直接跳过该账号——模型调用不再使用它，但**展示、
 积分查询、令牌刷新不受影响**（bridgeStatus 的 healthy 计数也排除停用账号）。
 入口：管理端点 `gateway/admin/pool/enabled`（仅管理员，body: `{id, enabled}`）+
-PC「账号池」页签 / H5「账号池」卡片的「启用」勾选框。状态持久化到
+PC「账号池」页签 / H5「账号池」卡片的「启用」勾选框。**勾选框只对 WorkBuddy
+池账号渲染**（`gateway/status` 聚合列表里，WorkBuddy 行带 `removable:true` 标记；
+Qoder/TRAE 展示行 id 是 provider id，不在池里，前端显示「—」，不渲染开关）。
+`pool/enabled` 收到非池 id 时返回「账号不在池中（可能已删除，或该行不支持启停）」。
+状态持久化到
 `data/wb-pool/accounts.json`（旧 store 无该字段视为启用），扫描合并/浏览器重登
 覆盖凭据时均保留原开关值。
 
@@ -347,7 +354,7 @@ TTL 5 分钟重扫。
 | 对话 | `POST {agentHost}/api/agent/v3/llm_utils_chat`（SOLO SSE） |
 | 模型目录 | `POST {agentHost}/api/ide/v1/batch_get_detail_param`（企业版恒空→内置表） |
 | 换 token（企业版） | `POST {entHost}/cloudide/api/v3/trae/oauth/ExchangeToken`，body `{RefreshToken}` |
-| 企业额度 | `POST {ugHost}/trae/api/v2/pay/ide_user_ent_usage`（`{require_usage:true,req_source:2}`），sum(资源包 credits_limit − used) |
+| 企业额度 | `POST {ugHost}/trae/api/v2/pay/ide_user_ent_usage`（`{require_usage:true,req_source:2}` + soloHeaders 鉴权），sum(资源包 credits_limit − used)；失败/401 缓存 10 分钟显示「额度未知」 |
 | 鉴权头 | `Authorization: Cloud-IDE-JWT <token>` + X-Uid/X-App-Id/X-Ide-Version(0.1.52)/X-App-Version-Code(20260811)/X-Device-Type:macos/X-OS-Version/X-Device-Brand/Request-Traffic-Type:prod/X-Machine-Id/X-Device-Id（`TraeClient.soloHeaders` 整表） |
 
 ### 凭据形态识别（`TraeClient.exchangeFromInput`）
@@ -729,3 +736,22 @@ CN 域名、管理员启用（`enabled`）、未判死（`credentialDeadUntilMs`
 - [ ] 新链的事件形状照真实客户端抓包整表搬运，不要精简字段
 - [ ] expert 家族改动必须考虑间隔（合并计分）与真实会话 id
 - [ ] 改完用单个账号手动「立即执行 events」验证任务进度回读（`current` 上涨）再提交
+
+## 十五、工具透传（function calling 与 web_search）
+
+网关对 `tools` 的处理是**双通道**：
+
+- **function 工具**：入站把 OpenAI `{type:"function",function:{name,description,parameters}}` 转成 Anthropic `{name,description,input_schema}`（`openAiInboundToAnthropic`）；出站 `toOpenAIRequest` 再还原成上游 OpenAI `{type:"function",function:{...}}`。assistant 的 `tool_calls` ↔ `tool_use`、`role:"tool"` ↔ `tool_result` 双向透传，**端到端支持 function calling**——非流式响应里能拿到 `choices[0].message.tool_calls`（`combine`/`toOpenAiResponse` 在 `hasToolUse()` 时输出）。
+- **服务端内置工具（如 `web_search`）**：入站遇到非 function 的工具对象不做转换，原样存入内部字段 `_wb_raw_tools`；出站 `toOpenAIRequest` 追加回 `tools` 数组，**原样透传给上游**。
+
+### 约束与取舍
+
+- `_wb_raw_tools` 仅是网关内部的搬运字段，`toOpenAIRequest` 会构造新对象，不会泄漏到其它输出。
+- web_search 是否生效**完全取决于上游**（WorkBuddy/Qoder）是否认这个工具；网关只负责透传、不保证上游支持——上游不支持则该工具被忽略，不影响同请求里的其它 function 工具。
+- 默认不启用：只有调用方显式传入 `{"type":"web_search","web_search":{"enable":true}}` 时才会出现在请求里（如 `DayInfoAgentService` 的 `enable-ai-search`）。
+
+### 检查清单：改工具转换
+
+- [ ] function 工具的 `input_schema` 缺省要用 `defaultSchema()` 兜底，不要透传非法 schema
+- [ ] 改 `tools` 相关逻辑时确认 `_wb_raw_tools` 仍能随 `internal` 传到 `toOpenAIRequest`
+- [ ] 本条与事件链/成长上报无关，勿混改

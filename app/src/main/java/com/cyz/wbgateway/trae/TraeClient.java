@@ -353,7 +353,7 @@ public class TraeClient {
             JSONObject body = new JSONObject();
             body.put("require_usage", true);
             body.put("req_source", 2);
-            JSONObject resp = postJson(UG_HOST + ENT_USAGE_PATH, body, null);
+            JSONObject resp = postJson(UG_HOST + ENT_USAGE_PATH, body, soloHeaders(c, false));
             JSONArray packs = resp == null ? null
                     : resp.getJSONArray("user_entitlement_pack_list") != null
                     ? resp.getJSONArray("user_entitlement_pack_list")

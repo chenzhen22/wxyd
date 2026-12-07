@@ -114,7 +114,11 @@
             $tr.append('<td>' + credits + '</td>');
             $tr.append('<td><select class="gw-pool-model" style="width:100%;padding:3px 6px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;">' + opts + '</select></td>');
             $tr.append('<td>' + fmtMs(r.expiresAtMs) + '</td>');
-            $tr.append('<td><input type="checkbox" class="gw-pool-enabled" data-id="' + esc(r.id) + '"' + (enabled ? ' checked' : '') + ' title="关 = 模型调用不再使用该账号" style="cursor:pointer;"></td>');
+            /* 勾选框只对真池账号渲染：Qoder/TRAE 展示行没有 enabled 开关语义，
+               点了只会得到「账号不在池中」。removable 由 WorkBuddy 行单独标记，其它通道行不显示。 */
+            $tr.append('<td>' + (r.removable
+                ? '<input type="checkbox" class="gw-pool-enabled" data-id="' + esc(r.id) + '"' + (enabled ? ' checked' : '') + ' title="关 = 模型调用不再使用该账号" style="cursor:pointer;">'
+                : '<span style="color:var(--text-5);font-size:11px;">—</span>') + '</td>');
             $tr.append(r.removable
                 ? '<td><button class="gw-mini gw-pool-del" data-id="' + esc(r.id) + '" data-label="' + esc(r.label || r.id) + '" title="从账号池移除，重扫不再自动加入">删除</button></td>'
                 : '<td></td>');

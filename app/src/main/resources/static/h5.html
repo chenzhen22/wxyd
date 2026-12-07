@@ -134,6 +134,20 @@
             <a class="h5-btn-gitee" href="/api/oauth/gitee.do?redirect=/api/h5.html" onclick="showH5LoginOverlay('正在跳转 Gitee 授权…')">Gitee 登录</a>
         </div>
         <div class="h5-login-foot"><a href="forgot.html">忘记密码？</a>&nbsp;·&nbsp;还没有账号？<a href="register.html">注册新用户</a></div>
+        <div class="h5-apk-qrcode" id="h5ApkQrcode">
+            <img src="/api/apk/qrcode.png" alt="APP 下载二维码" title="扫码下载安卓 APP（最新版）"
+                 onclick="window.open('/api/apk/latest','_blank')">
+            <div class="h5-apk-text">
+                <strong>手机扫码安装 APP</strong><br>
+                安卓最新版 · 扫码或 <a href="/api/apk/latest">点此下载</a>
+            </div>
+        </div>
+        <script>
+        /* App 内嵌 WebView（注入了 WxydNative 接口）不展示扫码下载块 */
+        if (window.WxydNative) {
+            document.getElementById('h5ApkQrcode').style.display = 'none';
+        }
+        </script>
     </div>
 </div>
 

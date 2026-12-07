@@ -11,6 +11,8 @@ PC 登录页（`login.html`）展示"扫码安装 APP"二维码，扫码下载**
    - `GET /api/apk/latest` — `AppVersionMapper.selectLatest()`，302 → `/api/apk/download/{versionName}`；无版本 404。
    - `GET /api/apk/qrcode.png` — 内容为按当前请求拼的绝对地址 `{scheme}://{host[:port]}{contextPath}/apk/latest`，ZXing 画 300×300 PNG（白边），`Cache-Control: no-store`。
 3. `login.html` 登录卡片底部加二维码区：小图 + 文案"手机扫码安装 APP / 安卓最新版"，点击可直接下载。
+   H5（`h5.html` + `Assets/css/h5.css`）登录卡片底部同款区块，样式走 `--glass-1`/`--border-2`/`--text-*`
+   主题变量跟随暗/亮色；App 端不加（App 本身即安装包来源）。
 4. 匿名性：`/apk/**` 本不在 AuthInterceptor 拦截范围，无需改配置。
 
 ## 非目标

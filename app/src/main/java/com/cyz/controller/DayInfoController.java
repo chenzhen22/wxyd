@@ -1,5 +1,6 @@
 package com.cyz.controller;
 
+import com.cyz.dayinfo.agent.DayInfoAgentService;
 import com.cyz.pojo.Result;
 import com.cyz.service.DayInfoService;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +26,9 @@ public class DayInfoController {
 
     @Autowired
     private DayInfoService dayInfoService;
+
+    @Autowired
+    private DayInfoAgentService dayInfoAgentService;
 
     /* ==================== 推送（免登录，加密验签） ==================== */
 
@@ -173,7 +177,36 @@ public class DayInfoController {
         return result;
     }
 
+    /* ==================== 内置智能体（管理员）：手动生成 / 运行状态 ==================== */
+
+    /** 手动触发一次金融日报生成（异步后台执行，稍后查状态） */
+    @PostMapping("dayinfo/agent/run")
+    public Result agentRun(HttpSession session) {
+        Result result = Result.getInstance();
+        if (!isAdmin(session)) {
+            return result.setErrorEnum(com.cyz.constant.ErrorEnum.ERROR000014);
+        }
+        result.setBody(dayInfoAgentService.trigger(true));
+        return result;
+    }
+
+    /** 查询智能体最近一次运行状态 */
+    @GetMapping("dayinfo/agent/status")
+    public Result agentStatus(HttpSession session) {
+        Result result = Result.getInstance();
+        if (!isAdmin(session)) {
+            return result.setErrorEnum(com.cyz.constant.ErrorEnum.ERROR000014);
+        }
+        result.setBody(dayInfoAgentService.status());
+        return result;
+    }
+
     /* ==================== 辅助 ==================== */
+
+    private static boolean isAdmin(HttpSession session) {
+        Integer role = (Integer) session.getAttribute("role");
+        return role != null && role == 0;
+    }
 
     private static Long userId(HttpSession session) {
         Long id = (Long) session.getAttribute("userId");

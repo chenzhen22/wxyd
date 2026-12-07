@@ -50,3 +50,17 @@ mybatis:
 wxyd:
   mock:
     enabled: false
+  # 金融日报内置智能体（com.cyz.dayinfo.agent）：工具调用循环，经内置模型网关生成并直写 day_info
+  dayinfo:
+    agent:
+      enabled: false                 # 总开关：关闭时定时不触发，手动触发也会被拒
+      cron: "0 0 8 * * ?"            # 默认每天 08:00
+      gateway-url: ""                # 留空自动用 http://127.0.0.1:{server.port}{context-path}
+      gateway-key: ""                # 内部模型网关 Key（须为管理员属主，方可长期有效）
+      model: ""                      # 留空跟随网关 Key 的系统默认（推荐免费模型）
+      max-turns: 24                  # 工具调用最大轮数
+      timeout-sec: 180               # 单次模型调用超时（秒）
+      search-days: 7                 # 招标网检索默认回溯天数
+      enable-ai-search: false        # 透传上游服务端联网检索 web_search（依赖上游支持，先实测再开）
+      memory-file: "data/dayinfo-agent/memory.md"
+      report-dir: "data/dayinfo-agent/reports"

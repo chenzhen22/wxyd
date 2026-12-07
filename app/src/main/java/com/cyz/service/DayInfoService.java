@@ -146,25 +146,39 @@ public class DayInfoService {
         // 简洁版：推送方可传（订阅推送优先用），缺省 null 由后端自动截取正文
         String brief = data.getString("brief");
 
-        // 按 (type, info_date) upsert：同日重复推送覆盖，只留最新
+        upsert(type, infoDate, title, md, brief);
+        return null;
+    }
+
+    /**
+     * 供内置智能体（DayInfoAgentService）直接入库：同进程调用，无需 SM2/SM4 加解密往返。
+     * 语义与 {@link #push} 一致——按 (type, info_date) upsert，同日覆盖只留最新；
+     * 入库后 notified=0，由 {@link #notifyJob()} 在时间窗口内推送给订阅者。
+     *
+     * @return 入库后的日报（含主键 id）
+     */
+    public DayInfo ingest(String type, String infoDate, String title, String content, String brief) {
+        return upsert(normalizeType(type), parseDate(infoDate), title, content, brief);
+    }
+
+    /** 按 (type, info_date) upsert：同日重复入库覆盖，只留最新 */
+    private DayInfo upsert(String type, String infoDate, String title, String content, String brief) {
         DayInfo exist = dayInfoMapper.getByTypeAndDate(type, infoDate);
         DayInfo info = new DayInfo();
         info.setType(type);
         info.setInfoDate(infoDate);
         info.setTitle(title);
-        info.setContent(md);
+        info.setContent(content);
         info.setBrief(brief);
-        boolean isNew;
         if (exist == null) {
             dayInfoMapper.insert(info); // notified=0，由 notifyJob 在时间窗口内发送订阅提醒
-            isNew = true;
         } else {
             info.setId(exist.getId());
             dayInfoMapper.updateContent(info);
-            isNew = false;
         }
-        log.info("[DAYINFO] 日报入库：type={} date={} title={} mode={}", type, infoDate, title, isNew ? "insert" : "update");
-        return null;
+        log.info("[DAYINFO] 日报入库：type={} date={} title={} mode={}", type, infoDate, title,
+                exist == null ? "insert" : "update");
+        return info;
     }
 
     /** type 归一化：空 = 金融日报；仅保留字母数字下划线，超长截断（存库列 32 字符） */

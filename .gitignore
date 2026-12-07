@@ -15,6 +15,10 @@ target/
 /history/
 # 环境配置（含真实 DB 密钥 / SM4 密钥 / 超管密码，绝不提交）
 app/src/main/resources/env.properties
+# 运行时产物：金融日报智能体的记忆与报告留档（实际目录见 env.properties，
+# 默认 data/dayinfo-agent/；根目录锚定，避免误伤 app/src/main/resources/data/ 的 API 文档）
+/data/
+/金融日报_*.md
 .worktrees/
 .claude/
 .workbuddy/

@@ -1,0 +1,408 @@
+/* ============================================================
+   H5 悬浮聊天机器人（小泽助手）
+   依赖 h5.js 的全局：$、api/postJSON、esc、H5State（加载顺序 h5.js → 本文件）。
+   自包含 IIFE：样式/图标/DOM 全部注入，不污染 h5 主题样式表。
+   对话历史存 localStorage（按 userId 键隔离），多轮上下文随请求携带
+   （服务端不持久化）；后端 POST chatbot/chat（Session 鉴权）。
+   ============================================================ */
+(function () {
+    'use strict';
+
+    /* ---------- 常量 ---------- */
+
+    /** 机器人图标（变体 A：白球托底 + 蓝色圆头，原创 SVG） */
+    var ICON_SVG = '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+        '<defs><linearGradient id="cbBody" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0" stop-color="#62ADFF"/><stop offset="1" stop-color="#3D7FFF"/></linearGradient></defs>' +
+        '<line x1="32" y1="9" x2="32" y2="17" stroke="#3D7FFF" stroke-width="2.6" stroke-linecap="round"/>' +
+        '<circle cx="32" cy="7" r="3.6" fill="#FFB13D"/><circle cx="30.9" cy="5.9" r="1.1" fill="#FFE0AC"/>' +
+        '<rect x="5.5" y="29" width="4.5" height="11" rx="2.2" fill="#3D7FFF"/>' +
+        '<rect x="54" y="29" width="4.5" height="11" rx="2.2" fill="#3D7FFF"/>' +
+        '<rect x="9.5" y="16.5" width="45" height="39" rx="15" fill="url(#cbBody)"/>' +
+        '<rect x="15.5" y="22.5" width="33" height="27" rx="11" fill="#FFFFFF" opacity="0.95"/>' +
+        '<circle cx="25.2" cy="33.4" r="4.2" fill="#2B5A9E"/><circle cx="38.8" cy="33.4" r="4.2" fill="#2B5A9E"/>' +
+        '<circle cx="26.7" cy="31.8" r="1.5" fill="#FFFFFF"/><circle cx="40.3" cy="31.8" r="1.5" fill="#FFFFFF"/>' +
+        '<ellipse cx="20.6" cy="39.6" rx="2.7" ry="1.7" fill="#FFB3C1" opacity="0.85"/>' +
+        '<ellipse cx="43.4" cy="39.6" rx="2.7" ry="1.7" fill="#FFB3C1" opacity="0.85"/>' +
+        '<path d="M27.5 39.8 Q32 44.2 36.5 39.8" stroke="#2B5A9E" stroke-width="2.3" fill="none" stroke-linecap="round"/>' +
+        '</svg>';
+
+    var STORE_PREFIX = 'wxyd-chatbot-';       // + userId（null 也作字面量 'null'）
+    var POS_KEY = 'wxyd-chatbot-pos';
+    var TITLE_MAX = 12;                        // 首轮提问取前 N 字做标题
+    var SEND_CONTEXT = 30;                     // 每次请求携带的最近消息条数
+    var STORE_LIMIT = 4 * 1024 * 1024;         // localStorage 容量防御（>4MB 丢最旧对话）
+    var BALL_MARGIN = 12;                      // 吸附后距边缘 px
+
+    /* ---------- 状态 ---------- */
+
+    var convs = [];        // [{id,title,messages:[{role,content}],createdAt,updatedAt}] 新的在前
+    var currentId = null;  // 当前打开的对话
+    var panelOpen = false;
+    var sending = false;
+
+    /* ---------- 样式注入（主题变量随 [data-theme] 自动切换，不手写暗色分支） ---------- */
+
+    var CSS = '#cbBall{position:fixed;width:56px;height:56px;border-radius:50%;background:#fff;' +
+        'box-shadow:0 4px 14px rgba(30,80,180,.28);display:flex;align-items:center;justify-content:center;' +
+        'cursor:pointer;z-index:9990;touch-action:none;user-select:none;-webkit-user-select:none;transition:box-shadow .2s;}' +
+        '#cbBall:active{box-shadow:0 6px 18px rgba(30,80,180,.4);}' +
+        '#cbBall svg{width:42px;height:42px;pointer-events:none;}' +
+        '#cbPanel{position:fixed;width:min(92vw,360px);height:min(70vh,520px);border-radius:16px;z-index:9991;' +
+        'background:var(--glass-3);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);' +
+        'border:1px solid var(--border-2);display:none;flex-direction:column;overflow:hidden;' +
+        'box-shadow:0 12px 40px rgba(0,0,0,.35);}' +
+        '#cbPanel.open{display:flex;}' +
+        '.cb-head{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:10px 12px;' +
+        'border-bottom:1px solid var(--border-2);}' +
+        '.cb-head svg{width:30px;height:30px;flex:0 0 auto;}' +
+        '.cb-head-title{flex:1 1 auto;min-width:0;}' +
+        '.cb-head-name{font-size:14px;font-weight:600;color:var(--text-1);}' +
+        '.cb-head-sub{font-size:11px;color:var(--text-5);}' +
+        '.cb-head-cur{font-size:12px;color:var(--text-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;}' +
+        '.cb-close{flex:0 0 auto;width:28px;height:28px;border:none;border-radius:8px;background:transparent;' +
+        'color:var(--text-3);font-size:16px;cursor:pointer;}' +
+        '.cb-body{flex:1 1 auto;display:flex;min-height:0;}' +
+        '.cb-drawer{flex:0 0 auto;width:104px;border-right:1px solid var(--border-2);display:flex;flex-direction:column;min-height:0;}' +
+        '.cb-drawer-head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;' +
+        'padding:8px 8px 6px;font-size:12px;color:var(--text-4);}' +
+        '.cb-drawer-head span{color:var(--text-5);}' +
+        '.cb-new{flex:0 0 auto;width:24px;height:24px;line-height:22px;text-align:center;border:none;border-radius:8px;' +
+        'background:var(--accent-soft);color:var(--accent);font-size:15px;cursor:pointer;padding:0;}' +
+        '.cb-convlist{flex:1 1 auto;overflow-y:auto;padding:0 6px 8px;}' +
+        '.cb-conv{position:relative;padding:7px 6px;border-radius:8px;cursor:pointer;margin-bottom:4px;}' +
+        '.cb-conv.active{background:var(--accent-soft);}' +
+        '.cb-conv-title{font-size:12px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:16px;}' +
+        '.cb-conv-sub{font-size:10px;color:var(--text-5);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;}' +
+        '.cb-conv-del{position:absolute;top:4px;right:2px;width:20px;height:20px;line-height:18px;text-align:center;' +
+        'border:none;border-radius:6px;background:transparent;color:var(--text-5);font-size:12px;cursor:pointer;padding:0;}' +
+        '.cb-chat{flex:1 1 auto;display:flex;flex-direction:column;min-width:0;min-height:0;}' +
+        '.cb-msgs{flex:1 1 auto;overflow-y:auto;padding:12px 10px;display:flex;flex-direction:column;gap:8px;}' +
+        '.cb-msg{max-width:82%;padding:8px 10px;border-radius:12px;font-size:13px;line-height:1.55;word-break:break-word;white-space:pre-wrap;}' +
+        '.cb-msg.user{align-self:flex-end;background:#3D7FFF;color:#fff;border-bottom-right-radius:4px;}' +
+        '.cb-msg.assistant{align-self:flex-start;background:var(--glass-2);color:var(--text-1);border-bottom-left-radius:4px;}' +
+        '.cb-msg.error{align-self:flex-start;background:rgba(245,87,108,.12);color:#f5576c;border-bottom-left-radius:4px;}' +
+        '.cb-msg .cb-cursor{display:inline-block;width:7px;height:14px;background:var(--text-4);vertical-align:-2px;' +
+        'margin-left:2px;animation:cbBlink 1s steps(2) infinite;}' +
+        '@keyframes cbBlink{50%{opacity:0;}}' +
+        '.cb-empty{margin:auto;text-align:center;color:var(--text-5);font-size:12px;}' +
+        '.cb-empty .cb-empty-ico{width:56px;height:56px;margin:0 auto 8px;opacity:.85;}' +
+        '.cb-inputbar{flex:0 0 auto;display:flex;gap:8px;align-items:flex-end;padding:8px;border-top:1px solid var(--border-2);}' +
+        '.cb-input{flex:1 1 auto;resize:none;border:1px solid var(--border-2);background:var(--glass-1);' +
+        'color:var(--text-1);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.4;max-height:96px;outline:none;}' +
+        '.cb-send{flex:0 0 auto;border:none;border-radius:10px;background:#3D7FFF;color:#fff;font-size:13px;' +
+        'padding:8px 14px;cursor:pointer;}' +
+        '.cb-send:disabled{opacity:.5;cursor:default;}' +
+        '@media (max-width:360px){.cb-drawer{width:88px;}}';
+
+    /* ---------- localStorage ---------- */
+
+    function storeKey() { return STORE_PREFIX + window.H5State.userId; }
+
+    function loadConvs() {
+        try {
+            var raw = localStorage.getItem(storeKey());
+            var arr = raw ? JSON.parse(raw) : [];
+            convs = Array.isArray(arr) ? arr : [];
+        } catch (e) { convs = []; }
+        if (!convs.length) currentId = null;
+        else if (!convs.some(function (c) { return c.id === currentId; })) currentId = convs[0].id;
+    }
+
+    function saveConvs() {
+        var json = JSON.stringify(convs);
+        // 容量防御：超限丢最旧对话重试，仍超限丢到能放下为止
+        while (json.length > STORE_LIMIT && convs.length > 1) {
+            convs.pop(); // 倒序存储，末尾即最旧
+            json = JSON.stringify(convs);
+        }
+        try { localStorage.setItem(storeKey(), json); } catch (e) { /* 满：静默，本次不持久化 */ }
+    }
+
+    function createConv() {
+        var now = Date.now();
+        var c = { id: 'c' + now + Math.floor(Math.random() * 1000), title: '新对话', messages: [], createdAt: now, updatedAt: now };
+        convs.unshift(c);
+        currentId = c.id;
+        saveConvs();
+        return c;
+    }
+
+    function conv() {
+        for (var i = 0; i < convs.length; i++) if (convs[i].id === currentId) return convs[i];
+        return null;
+    }
+
+    function deleteConv(id) {
+        convs = convs.filter(function (c) { return c.id !== id; });
+        if (currentId === id) currentId = convs.length ? convs[0].id : null;
+        saveConvs();
+    }
+
+    /** 响应后置顶（updatedAt + 重排倒序） */
+    function touchConv(id) {
+        var c = null;
+        for (var i = 0; i < convs.length; i++) if (convs[i].id === id) { c = convs[i]; break; }
+        if (!c) return;
+        c.updatedAt = Date.now();
+        convs.sort(function (a, b) { return b.updatedAt - a.updatedAt; });
+        saveConvs();
+    }
+
+    /* ---------- 渲染 ---------- */
+
+    function relTime(ts) {
+        var d = new Date(ts), now = new Date();
+        function p(i) { return String(i).padStart(2, '0'); }
+        if (d.toDateString() === now.toDateString()) return p(d.getHours()) + ':' + p(d.getMinutes());
+        var yest = new Date(now.getTime() - 86400000);
+        if (d.toDateString() === yest.toDateString()) return '昨天';
+        return p(d.getMonth() + 1) + '-' + p(d.getDate());
+    }
+
+    function renderList() {
+        var html = '';
+        convs.forEach(function (c) {
+            var last = c.messages.length ? c.messages[c.messages.length - 1].content : '（空）';
+            html += '<div class="cb-conv' + (c.id === currentId ? ' active' : '') + '" data-id="' + esc(c.id) + '">' +
+                '<div class="cb-conv-title">' + esc(c.title) + '</div>' +
+                '<div class="cb-conv-sub">' + esc(last.slice(0, 18)) + ' · ' + relTime(c.updatedAt) + '</div>' +
+                '<button class="cb-conv-del" data-del="' + esc(c.id) + '" title="删除对话">🗑</button></div>';
+        });
+        $('#cbConvList').html(html || '<div style="padding:8px 6px;font-size:11px;color:var(--text-5)">暂无对话</div>');
+    }
+
+    function renderMsgs() {
+        var c = conv();
+        if (!c || !c.messages.length) {
+            $('#cbMsgs').html('<div class="cb-empty"><div class="cb-empty-ico">' + ICON_SVG + '</div>问我任何问题～</div>');
+            return;
+        }
+        var html = '';
+        c.messages.forEach(function (m) {
+            html += '<div class="cb-msg ' + esc(m.role) + '">' + esc(m.content) + '</div>';
+        });
+        $('#cbMsgs').html(html);
+        scrollBottom();
+    }
+
+    function scrollBottom() {
+        var el = document.getElementById('cbMsgs');
+        if (el) el.scrollTop = el.scrollHeight;
+    }
+
+    function renderHead() {
+        var c = conv();
+        $('#cbHeadTitle').text(c ? c.title : '新对话');
+    }
+
+    /* ---------- 聊天流 ---------- */
+
+    function appendBubble(role, content) {
+        $('#cbMsgs .cb-empty').remove();
+        var $b = $('<div class="cb-msg ' + role + '">').text(content);
+        $('#cbMsgs').append($b);
+        scrollBottom();
+        return $b;
+    }
+
+    function send() {
+        if (sending) return;
+        var $input = $('#cbInput');
+        var text = $input.val().trim();
+        if (!text) return;
+        if (!currentId || !conv()) createConv();
+        var c = conv();
+        if (c.title === '新对话') {
+            c.title = text.slice(0, TITLE_MAX);
+            renderHead(); renderList();
+        }
+        $input.val('').trigger('input');
+        c.messages.push({ role: 'user', content: text });
+        saveConvs(); // 用户消息先落盘：响应前刷新/断网不丢历史
+        appendBubble('user', text);
+
+        var $typing = appendBubble('assistant', '正在输入…');
+        $typing.append('<span class="cb-cursor"></span>');
+        sending = true;
+        $('#cbSend').prop('disabled', true);
+
+        var convId = c.id;
+        postJSON('chatbot/chat', { conversationId: convId, messages: c.messages.slice(-SEND_CONTEXT) })
+            .done(function (res) {
+                if (res && res.errorCode === '000000' && res.body && typeof res.body.reply === 'string') {
+                    c.messages.push({ role: 'assistant', content: res.body.reply });
+                    $typing.text(res.body.reply);
+                    touchConv(convId);
+                    renderList();
+                } else {
+                    var msg = (res && res.errorMsg) ? res.errorMsg : '服务异常，请稍后重试';
+                    if (res && res.errorCode === '000401') msg = '请先登录';
+                    $typing.removeClass('assistant').addClass('error').text(msg);
+                }
+            })
+            .fail(function () {
+                $typing.removeClass('assistant').addClass('error').text('网络异常，请稍后重试');
+            })
+            .always(function () {
+                sending = false;
+                $('#cbSend').prop('disabled', false);
+                scrollBottom();
+            });
+    }
+
+    /* ---------- 拖动（touch + mouse，位移 <6px 视为点击） ---------- */
+
+    function ballPos() {
+        var $b = $('#cbBall');
+        return { x: parseFloat($b.css('left')) || 0, y: parseFloat($b.css('top')) || 0 };
+    }
+
+    function clampPos(x, y) {
+        var w = $('#cbBall').outerWidth() || 56, h = $('#cbBall').outerHeight() || 56;
+        var maxX = window.innerWidth - w - 2, maxY = window.innerHeight - h - 2;
+        return {
+            x: Math.max(2, Math.min(x, maxX)),
+            y: Math.max(2, Math.min(y, maxY))
+        };
+    }
+
+    function settlePos(x, y) {
+        // 距左右边缘 <40px 贴边吸附
+        if (x < 40) x = BALL_MARGIN;
+        if (x > window.innerWidth - 40 - 56) x = window.innerWidth - 56 - BALL_MARGIN;
+        var p = clampPos(x, y);
+        $('#cbBall').css({ left: p.x + 'px', top: p.y + 'px' });
+        try { localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch (e) { }
+    }
+
+    function bindDrag() {
+        var startX, startY, moved, dragging;
+        function down(x, y) { startX = x; startY = y; moved = false; dragging = false; }
+        function move(x, y, e) {
+            if (startX == null) return;
+            var dx = x - startX, dy = y - startY;
+            if (!dragging && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) dragging = true;
+            if (dragging) {
+                moved = true;
+                if (e && e.cancelable) e.preventDefault();
+                // 按指针位置定位球左上角（球 56px，指针近似球心 → 减 28）
+                var p = clampPos(x - 28, y - 28);
+                $('#cbBall').css({ left: p.x + 'px', top: p.y + 'px' });
+            }
+        }
+        function up(x, y) {
+            if (startX == null) return;
+            var total = Math.hypot(x - startX, y - startY);
+            startX = null;
+            if (total < 6 && !moved) { togglePanel(); return; }
+            if (moved) {
+                var p = ballPos();
+                settlePos(p.x, p.y);
+            }
+        }
+        var el = document.getElementById('cbBall');
+        el.addEventListener('touchstart', function (e) {
+            var t = e.touches[0]; down(t.clientX, t.clientY);
+        }, { passive: true });
+        el.addEventListener('touchmove', function (e) {
+            var t = e.touches[0]; move(t.clientX, t.clientY, e);
+        }, { passive: false });
+        el.addEventListener('touchend', function (e) {
+            var t = e.changedTouches[0]; up(t.clientX, t.clientY);
+        });
+        el.addEventListener('mousedown', function (e) { down(e.clientX, e.clientY); e.preventDefault(); });
+        $(document).on('mousemove.chatbot', function (e) { move(e.clientX, e.clientY, null); });
+        $(document).on('mouseup.chatbot', function (e) { up(e.clientX, e.clientY); });
+    }
+
+    /* ---------- 面板开合 ---------- */
+
+    function openPanel() {
+        panelOpen = true;
+        loadConvs();
+        if (!currentId) createConv();
+        renderHead(); renderList(); renderMsgs();
+        var $p = $('#cbPanel');
+        $p.addClass('open');
+        // 面板出现在球上方且不出屏（球是 fixed，读 left/top 而非 offset()）
+        var ball = ballPos();
+        var pw = $p.outerWidth(), ph = $p.outerHeight();
+        var left = Math.max(8, Math.min(ball.x + 28 - pw / 2, window.innerWidth - pw - 8));
+        var top = ball.y - ph - 10;
+        if (top < 8) top = Math.min(ball.y + 66, window.innerHeight - ph - 8);
+        $p.css({ left: left + 'px', top: top + 'px' });
+        $('#cbInput').focus();
+    }
+
+    function closePanel() {
+        panelOpen = false;
+        $('#cbPanel').removeClass('open');
+    }
+
+    function togglePanel() { panelOpen ? closePanel() : openPanel(); }
+
+    /* ---------- 初始化 ---------- */
+
+    function init() {
+        // 样式 + DOM 一次性注入
+        if (!document.getElementById('h5ChatbotStyle')) {
+            var $style = $('<style id="h5ChatbotStyle">').text(CSS);
+            $('head').append($style);
+        }
+        if (!document.getElementById('cbBall')) {
+            var ball = '<div id="cbBall" title="小助手">' + ICON_SVG + '</div>';
+            var panel = '<div id="cbPanel">' +
+                '<div class="cb-head">' + ICON_SVG +
+                '<div class="cb-head-title"><div class="cb-head-name">小助手</div><div class="cb-head-sub">在线 · 有问必答</div></div>' +
+                '<div class="cb-head-cur" id="cbHeadTitle"></div>' +
+                '<button class="cb-close" id="cbClose" title="关闭">✕</button></div>' +
+                '<div class="cb-body">' +
+                '<div class="cb-drawer"><div class="cb-drawer-head"><span>对话</span>' +
+                '<button class="cb-new" id="cbNew" title="新建对话">＋</button></div>' +
+                '<div class="cb-convlist" id="cbConvList"></div></div>' +
+                '<div class="cb-chat"><div class="cb-msgs" id="cbMsgs"></div>' +
+                '<div class="cb-inputbar"><textarea class="cb-input" id="cbInput" rows="1" placeholder="输入消息…"></textarea>' +
+                '<button class="cb-send" id="cbSend">发送</button></div></div>' +
+                '</div></div>';
+            $('body').append(ball).append(panel);
+        }
+
+        // 球位置：localStorage 恢复，默认右下角
+        var saved = null;
+        try { saved = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch (e) { }
+        var p = saved && typeof saved.x === 'number' ? clampPos(saved.x, saved.y)
+            : { x: window.innerWidth - 56 - 16, y: window.innerHeight - 56 - 24 };
+        $('#cbBall').css({ left: p.x + 'px', top: p.y + 'px' });
+
+        bindDrag();
+
+        $('#cbClose').on('click', closePanel);
+        $('#cbNew').on('click', function () { createConv(); renderHead(); renderList(); renderMsgs(); $('#cbInput').focus(); });
+        $('#cbSend').on('click', send);
+        $('#cbInput').on('keydown', function (e) {
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+        });
+        // textarea 自适应高度
+        $('#cbInput').on('input', function () {
+            this.style.height = 'auto';
+            this.style.height = Math.min(this.scrollHeight, 96) + 'px';
+        });
+        // 对话切换/删除（委托，列表会重渲）
+        $('#cbConvList').on('click', '.cb-conv', function (e) {
+            if ($(e.target).closest('.cb-conv-del').length) return;
+            currentId = $(this).data('id');
+            renderHead(); renderList(); renderMsgs();
+        });
+        $('#cbConvList').on('click', '.cb-conv-del', function (e) {
+            e.stopPropagation();
+            deleteConv($(this).data('del'));
+            renderHead(); renderList(); renderMsgs();
+        });
+
+        // 登录态变化后重载对话（userId 键切换）
+        $(window).on('hashchange load', function () { /* h5.js 路由，无需干预 */ });
+    }
+
+    $(function () { init(); });
+})();

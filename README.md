@@ -22,6 +22,7 @@
 | 📈 金融日报 | 外部系统经 `/common/dayinfo`（SM2 加签 + SM4）推送日报入库；用户订阅（钉钉/邮件多渠道，8-22 点推送窗口）；免登录分享页 `dayinfo-share.html`；内置智能体定时经模型网关生成日报直写数据库；详见 `docs/dayinfo-api.md` / `docs/dayinfo-push-guide.md` / `docs/dayinfo-agent.md` |
 | 💰 薄荷账 | 记账/账单/统计模块（H5 + Android）；账单可导入；好友关系 + 好友粒度账单可见性（隐藏/只读 viewer）；离线记账兜底；详见 `docs/bohe-migration-notes.md` |
 | 📝 记忆笔记 | 用户级 Markdown 笔记，md 存 `/apps/shareFile/{用户id}/`；分公共/私有（frontmatter visibility），公共笔记可按标题模糊搜索 |
+| 💬 H5 聊天机器人 | H5 工作台右下角悬浮球（可拖动/贴边吸附/位置记忆），点击进入多轮对话；对话历史存浏览器 localStorage（按用户隔离，新建/删除/切换），上下文随请求携带；后端经内置模型网关非流式回答（`wxyd.chatbot.gateway-key`，留空=未配置） |
 | 🧩 菜单管理 | 仅管理员；四态配置（全部可见/全部隐藏/白名单可见/黑名单不可见）控制各菜单对普通用户的显隐，桌面菜单与 H5 卡片/tab 同步生效；管理员始终可见全部 |
 | 🤖 钉钉机器人 | 每用户独立机器人 CRUD，发送文本/文件消息（文件→zip→base64，>20KB 分块 ≤18KB），文件限制 200KB |
 | 🚀 APP 版本管理 | 仅管理员上传 APK（服务端纯 Java AXML 解析 versionCode/versionName）；`/api/apk/latest` 永久直链 + 二维码 `apk/qrcode.png`（登录页/H5 登录卡片挂码，App 内嵌 WebView 自动隐藏）；App 内原生升级检查（DownloadManager + FileProvider 静默装） |

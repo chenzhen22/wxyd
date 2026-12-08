@@ -49,6 +49,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/patrol/**",
                         "/dayinfo/**",
                         "/gateway/**",
+                        "/chatbot/**",
                         "/batch/**",
                         "/loginLog/**",
                         "/app/**",

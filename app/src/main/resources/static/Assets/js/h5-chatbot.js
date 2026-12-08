@@ -45,13 +45,13 @@
 
     var CSS = '#cbBall{position:fixed;width:56px;height:56px;border-radius:50%;background:#fff;' +
         'box-shadow:0 4px 14px rgba(30,80,180,.28);display:flex;align-items:center;justify-content:center;' +
-        'cursor:pointer;z-index:9990;touch-action:none;user-select:none;-webkit-user-select:none;transition:box-shadow .2s;}' +
+        'cursor:pointer;z-index:40;touch-action:none;user-select:none;-webkit-user-select:none;transition:box-shadow .2s;}' +
         '#cbBall:active{box-shadow:0 6px 18px rgba(30,80,180,.4);}' +
         '#cbBall svg{width:42px;height:42px;pointer-events:none;}' +
-        '#cbPanel{position:fixed;width:min(92vw,360px);height:min(70vh,520px);border-radius:16px;z-index:9991;' +
+        '#cbPanel{position:fixed;width:min(92vw,360px);height:min(70vh,520px);border-radius:16px;' +
         'background:var(--glass-3);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);' +
         'border:1px solid var(--border-2);display:none;flex-direction:column;overflow:hidden;' +
-        'box-shadow:0 12px 40px rgba(0,0,0,.35);}' +
+        'box-shadow:0 12px 40px rgba(0,0,0,.35);z-index:45;}' +
         '#cbPanel.open{display:flex;}' +
         '.cb-head{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:10px 12px;' +
         'border-bottom:1px solid var(--border-2);}' +
@@ -163,26 +163,31 @@
     function renderList() {
         var html = '';
         convs.forEach(function (c) {
-            var last = c.messages.length ? c.messages[c.messages.length - 1].content : '（空）';
-            html += '<div class="cb-conv' + (c.id === currentId ? ' active' : '') + '" data-id="' + esc(c.id) + '">' +
-                '<div class="cb-conv-title">' + esc(c.title) + '</div>' +
-                '<div class="cb-conv-sub">' + esc(last.slice(0, 18)) + ' · ' + relTime(c.updatedAt) + '</div>' +
-                '<button class="cb-conv-del" data-del="' + esc(c.id) + '" title="删除对话">🗑</button></div>';
+            // 内层结构损坏防御（loadConvs 只守卫顶层）：messages 非数组/元素缺 content 都按空态显示
+            var msgs = (c && Array.isArray(c.messages)) ? c.messages : [];
+            var lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
+            var last = (lastMsg && typeof lastMsg.content === 'string') ? lastMsg.content : '（空）';
+            html += '<div class="cb-conv' + (c && c.id === currentId ? ' active' : '') + '" data-id="' + esc(c && c.id) + '">' +
+                '<div class="cb-conv-title">' + esc(c && c.title) + '</div>' +
+                '<div class="cb-conv-sub">' + esc(String(last).slice(0, 18)) + ' · ' + relTime(c && c.updatedAt) + '</div>' +
+                '<button class="cb-conv-del" data-del="' + esc(c && c.id) + '" title="删除对话">🗑</button></div>';
         });
         $('#cbConvList').html(html || '<div style="padding:8px 6px;font-size:11px;color:var(--text-5)">暂无对话</div>');
     }
 
     function renderMsgs() {
         var c = conv();
-        if (!c || !c.messages.length) {
+        var msgs = (c && Array.isArray(c.messages)) ? c.messages : [];
+        if (!msgs.length) {
             $('#cbMsgs').html('<div class="cb-empty"><div class="cb-empty-ico">' + ICON_SVG + '</div>问我任何问题～</div>');
             return;
         }
         var html = '';
-        c.messages.forEach(function (m) {
-            html += '<div class="cb-msg ' + esc(m.role) + '">' + esc(m.content) + '</div>';
+        msgs.forEach(function (m) {
+            if (!m || (m.role !== 'user' && m.role !== 'assistant')) return; // 损坏元素跳过
+            html += '<div class="cb-msg ' + esc(m.role) + '">' + esc(m.content == null ? '' : m.content) + '</div>';
         });
-        $('#cbMsgs').html(html);
+        $('#cbMsgs').html(html || '<div class="cb-empty"><div class="cb-empty-ico">' + ICON_SVG + '</div>问我任何问题～</div>');
         scrollBottom();
     }
 
@@ -228,21 +233,29 @@
         $('#cbSend').prop('disabled', true);
 
         var convId = c.id;
+        var convRef = c; // 闭包引用；.done 里按 id 重查，对话被删则丢弃不入库
         postJSON('chatbot/chat', { conversationId: convId, messages: c.messages.slice(-SEND_CONTEXT) })
             .done(function (res) {
-                if (res && res.errorCode === '000000' && res.body && typeof res.body.reply === 'string') {
-                    c.messages.push({ role: 'assistant', content: res.body.reply });
+                if (res && res.errorCode === '000000' && res.body && typeof res.body.reply === 'string'
+                    && res.body.reply.length > 0) {
+                    var cc = null;
+                    for (var i = 0; i < convs.length; i++) if (convs[i].id === convId) { cc = convs[i]; break; }
+                    if (!cc) { $typing.removeClass('assistant').addClass('error').text('对话已删除'); return; } // Fix7: 竞态
+                    cc.messages.push({ role: 'assistant', content: res.body.reply });
                     $typing.text(res.body.reply);
                     touchConv(convId);
                     renderList();
                 } else {
                     var msg = (res && res.errorMsg) ? res.errorMsg : '服务异常，请稍后重试';
-                    if (res && res.errorCode === '000401') msg = '请先登录';
                     $typing.removeClass('assistant').addClass('error').text(msg);
                 }
             })
-            .fail(function () {
-                $typing.removeClass('assistant').addClass('error').text('网络异常，请稍后重试');
+            .fail(function (jqXHR) {
+                // AuthInterceptor 对 XHR 回 HTTP 401 + JSON body，jQuery 走 fail 不走 done
+                var msg = '网络异常，请稍后重试';
+                if (jqXHR && jqXHR.status === 401) msg = '请先登录';
+                else if (jqXHR && jqXHR.responseJSON && jqXHR.responseJSON.errorMsg) msg = jqXHR.responseJSON.errorMsg;
+                $typing.removeClass('assistant').addClass('error').text(msg);
             })
             .always(function () {
                 sending = false;
@@ -278,7 +291,13 @@
 
     function bindDrag() {
         var startX, startY, moved, dragging;
-        function down(x, y) { startX = x; startY = y; moved = false; dragging = false; }
+        // 触屏点按后浏览器会补发兼容 mouse 事件（mousedown/mouseup），不拦会再 toggle 一次
+        // 导致面板开了又关。touchend 记时间戳，500ms 内的 mouse 事件一律忽略。
+        var lastTouchEnd = 0;
+        function down(x, y, isMouse) {
+            if (isMouse && Date.now() - lastTouchEnd < 500) return;
+            startX = x; startY = y; moved = false; dragging = false;
+        }
         function move(x, y, e) {
             if (startX == null) return;
             var dx = x - startX, dy = y - startY;
@@ -291,7 +310,8 @@
                 $('#cbBall').css({ left: p.x + 'px', top: p.y + 'px' });
             }
         }
-        function up(x, y) {
+        function up(x, y, isMouse) {
+            if (isMouse && Date.now() - lastTouchEnd < 500) return;
             if (startX == null) return;
             var total = Math.hypot(x - startX, y - startY);
             startX = null;
@@ -303,17 +323,18 @@
         }
         var el = document.getElementById('cbBall');
         el.addEventListener('touchstart', function (e) {
-            var t = e.touches[0]; down(t.clientX, t.clientY);
+            var t = e.touches[0]; down(t.clientX, t.clientY, false);
         }, { passive: true });
         el.addEventListener('touchmove', function (e) {
             var t = e.touches[0]; move(t.clientX, t.clientY, e);
         }, { passive: false });
         el.addEventListener('touchend', function (e) {
-            var t = e.changedTouches[0]; up(t.clientX, t.clientY);
+            lastTouchEnd = Date.now();
+            var t = e.changedTouches[0]; up(t.clientX, t.clientY, false);
         });
-        el.addEventListener('mousedown', function (e) { down(e.clientX, e.clientY); e.preventDefault(); });
+        el.addEventListener('mousedown', function (e) { down(e.clientX, e.clientY, true); e.preventDefault(); });
         $(document).on('mousemove.chatbot', function (e) { move(e.clientX, e.clientY, null); });
-        $(document).on('mouseup.chatbot', function (e) { up(e.clientX, e.clientY); });
+        $(document).on('mouseup.chatbot', function (e) { up(e.clientX, e.clientY, true); });
     }
 
     /* ---------- 面板开合 ---------- */

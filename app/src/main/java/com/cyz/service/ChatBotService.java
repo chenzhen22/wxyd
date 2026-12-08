@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import javax.annotation.PostConstruct;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -79,14 +80,7 @@ public class ChatBotService {
             throw new IllegalArgumentException("机器人未配置，请联系管理员");
         }
         validate(messages);
-
-        JSONArray arr = new JSONArray();
-        for (Map<String, String> m : messages) {
-            JSONObject o = new JSONObject();
-            o.put("role", m.get("role"));
-            o.put("content", m.get("content"));
-            arr.add(o);
-        }
+        JSONArray arr = normalize(messages);
         JSONObject payload = new JSONObject();
         payload.put("messages", arr);
         // stream=false：非流式一次返回；不传 model/tools，跟随网关 Key 配置
@@ -125,6 +119,52 @@ public class ChatBotService {
         }
     }
 
+    /**
+     * 转发前归一化（Anthropic 协议约束：消息序列必须 user 开头、相邻角色交替）：
+     * <ul>
+     *   <li>前端 slice(-30) 的窗口可能以 assistant 开头（奇数长度历史）——丢开头 assistant；</li>
+     *   <li>发送失败重试会产生连续 user——合并相邻同角色（后者覆盖前者？不：拼接，保内容）。</li>
+     * </ul>
+     * 合并用换行拼接而非丢弃，避免静默丢用户内容；极端情况全被丢弃时补一条占位 user，
+     * 保证序列永远非空且 user 开头。
+     */
+    private JSONArray normalize(List<Map<String, String>> messages) {
+        List<Map<String, String>> list = new ArrayList<>(messages);
+        while (!list.isEmpty() && !"user".equals(list.get(0).get("role"))) {
+            list.remove(0);
+        }
+        JSONArray arr = new JSONArray();
+        String lastRole = null;
+        for (Map<String, String> m : list) {
+            String role = m.get("role");
+            String content = m.get("content") == null ? "" : m.get("content");
+            if (role.equals(lastRole)) {
+                // 连续同角色：拼进上一条（换行分隔），保持严格交替
+                if (!arr.isEmpty()) {
+                    JSONObject prev = arr.getJSONObject(arr.size() - 1);
+                    String merged = (prev.getString("content") == null ? "" : prev.getString("content"))
+                            + (prev.getString("content") == null || prev.getString("content").isEmpty() ? "" : "\n")
+                            + content;
+                    prev.put("content", merged);
+                }
+                continue;
+            }
+            JSONObject o = new JSONObject();
+            o.put("role", role);
+            o.put("content", content);
+            arr.add(o);
+            lastRole = role;
+        }
+        if (arr.isEmpty()) {
+            // 理论不可达（validate 保证最后一条可为 assistant 但首条 user 必存在）——防御
+            JSONObject o = new JSONObject();
+            o.put("role", "user");
+            o.put("content", "你好");
+            arr.add(o);
+        }
+        return arr;
+    }
+
     /** 入参校验：条数/角色/长度白名单，超限即拒（防滥用/防 prompt 注入超长体） */
     private void validate(List<Map<String, String>> messages) {
         if (messages == null || messages.isEmpty()) {
@@ -143,10 +183,12 @@ public class ChatBotService {
                 throw new IllegalArgumentException("第 " + (i + 1) + " 条消息 role 非法");
             }
             String content = m.get("content");
-            if (content == null || content.trim().isEmpty()) {
+            // user 消息必须非空（提问）；assistant 允许空（上游偶发空回复是合法历史形态，
+            // 拒收会让整段对话永久卡死——历史里空 assistant 无法被用户清除）
+            if ("user".equals(role) && (content == null || content.trim().isEmpty())) {
                 throw new IllegalArgumentException("第 " + (i + 1) + " 条消息内容为空");
             }
-            if (content.length() > MAX_CONTENT_LEN) {
+            if (content != null && content.length() > MAX_CONTENT_LEN) {
                 throw new IllegalArgumentException("第 " + (i + 1) + " 条消息超过 " + MAX_CONTENT_LEN + " 字符");
             }
         }

@@ -6,6 +6,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.cyz.wbgateway.WbUpstreamException;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -24,8 +25,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 积分自动化（dsh-xdpool scheduler.ts 的 Java 移植，核心版：不做事件链合成）。
  * <p>
- * 每分钟整点唤醒比对各任务配置小时，lastRunDate != 今天 才跑（每任务每日一次）；
- * 手动「立即执行」不消耗当日档位。账号串行、间隔 800ms；单账号失败跳过继续；
+ * 每分钟唤醒比对各任务配置小时，lastRunDate != 今天 才跑（每任务每日一次）；
+ * 手动「立即执行」不消耗当日档位。账号串行、间隔 6s + 0~6s 抖动（见 {@link #pacedDelay}）；
+ * 定时档位带整点内确定性分钟偏移（见 {@link #slotMinuteOffset}，同小时各任务共享同一偏移，
+ * 保证 KINDS 顺序里 events 先于 tasks 的当场收奖链不变）；单账号失败跳过继续；
  * 仅 CN 账号参与（global 无成长体系），会话死号跳过。配置与账本持久化 automation.json。
  */
 @Service
@@ -33,9 +36,35 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class WbCreditAutomationService {
 
     private static final List<String> KINDS = Arrays.asList("checkin", "report", "events", "tasks", "streak", "travel", "compensation");
-    private static final long ACCOUNT_DELAY_MS = 800;
-    /** 每次领奖之间的间隔（上游对连发敏感） */
+    /**
+     * 账号/领奖节奏伪装（xdpool 457f68d 同步，2026-12-08）。
+     * <p>
+     * 固定 800ms 间隔 + 精确整点触发本身就是风控机器签名：xdpool 实测 2026-11-27，
+     * 三轮自动化以恒定 800ms 节奏跑完全部账号后 59 分钟内，27/38 个国内账号的
+     * refresh token 被 idsvc 集中吊销。因此：
+     * <ul>
+     *   <li>账号间隔从固定值改为「基础间隔 + 均匀抖动」（{@link #pacedDelay}）；</li>
+     *   <li>定时档位不再整点 0 分触发，按槽位派生确定性分钟偏移延后
+     *       （{@link #slotMinuteOffset}，偏移从槽位字符串哈希派生而非每次随机——
+     *       重启/重复 tick/手动执行都不会提前触发双花当日档位，
+     *       已过点的槽位属补跑立即执行）。</li>
+     * </ul>
+     * 协议要求的固定间隔（事件链评分等待、专家链合并计分间隔、外观 2s）不参与抖动。
+     * 配置 wxyd.wbgateway.automation-legacy-pacing=true 可还原旧节奏（800ms 固定间隔）。
+     */
+    private static final long LEGACY_ACCOUNT_DELAY_MS = 800;
+    /** 基础账号间隔（原 800 固定值；xdpool 默认 6000） */
+    private static final long ACCOUNT_DELAY_MS = 6000;
+    /** 叠加在基础间隔上的均匀抖动上限（xdpool 默认 6000） */
+    private static final long ACCOUNT_DELAY_JITTER_MS = 6000;
+    /** 每次领奖之间的间隔（上游对连发敏感），同走节奏伪装 */
     private static final long CLAIM_DELAY_MS = 800;
+    /** 定时档位在整点内的最大分钟偏移（xdpool 默认 45） */
+    private static final int SCHEDULE_JITTER_MIN = 45;
+
+    /** 还原旧固定节奏的开关（应急用；默认关闭，即新节奏） */
+    @Value("${wxyd.wbgateway.automation-legacy-pacing:false}")
+    private boolean legacyPacing;
 
     private final WbAccountPool accountPool;
     private final WbGrowthClient growth;
@@ -93,12 +122,42 @@ public class WbCreditAutomationService {
 
     /* ==================== 调度 ==================== */
 
+    /**
+     * 基础间隔 + 均匀抖动的账号节奏（xdpool pacedDelay）。
+     * 固定间隔是机器签名；抖动让节奏不规律但不拖慢整轮。
+     * legacyPacing 时封顶在旧值 800ms——各位点（账号 800/领奖 800/链 500）逐一还原旧节奏。
+     */
+    private long pacedDelay(long baseMs) {
+        if (legacyPacing) return Math.min(baseMs, LEGACY_ACCOUNT_DELAY_MS);
+        if (baseMs <= 0) return 0;
+        if (ACCOUNT_DELAY_JITTER_MS <= 0) return baseMs;
+        return baseMs + (long) (Math.random() * ACCOUNT_DELAY_JITTER_MS);
+    }
+
+    /**
+     * 槽位在整点内的确定性分钟偏移（xdpool slotMinuteOffset）。
+     * 偏移从槽位字符串（日期 T 小时）FNV-1a 哈希派生而非每次随机：
+     * 同一槽位每次计算结果一致，重启/重复 tick/手动执行不会提前触发（双花当日档位）。
+     * FNV-1a 乘法溢出后按无符号 32 位取模（负 int 的位型与 Math.imul 一致）。
+     */
+    static int slotMinuteOffset(String slot) {
+        if (SCHEDULE_JITTER_MIN <= 0) return 0;
+        int hash = 0x811c9dc5;   // FNV-1a 32 位偏移基数（2166136261 超 int 范围，十六进制等值）
+        for (int i = 0; i < slot.length(); i++) {
+            hash ^= slot.charAt(i);
+            hash *= 16777619;
+        }
+        return (int) (Integer.toUnsignedLong(hash) % (SCHEDULE_JITTER_MIN + 1));
+    }
+
     /** 每分钟整点唤醒：命中配置小时且今日未跑才执行 */
     @Scheduled(cron = "0 * * * * *")
     public void tick() {
         if (!enabled) return;
         String today = LocalDate.now().toString();
-        int hour = LocalTime.now().getHour();
+        LocalTime now = LocalTime.now();
+        int hour = now.getHour();
+        int minute = now.getMinute();
         for (String kind : KINDS) {
             int[] hs = hours.get(kind);
             if (hs == null) continue;
@@ -106,7 +165,11 @@ public class WbCreditAutomationService {
             for (int h : hs) if (h == hour) hourMatch = true;
             if (!hourMatch) continue;
             if (today.equals(lastRunDate.get(kind))) continue;
-            log.info("[WBAUTO] 定时执行 {}（{} 点档）", kind, hour);
+            String slot = today + "T" + String.format("%02d", hour);
+            int offsetMin = slotMinuteOffset(slot);
+            // 仅当前小时的槽位要等偏移；wxyd 本就只扫当前小时（无跨小时补跑），语义天然一致
+            if (minute < offsetMin) continue;
+            log.info("[WBAUTO] 定时执行 {}（{} 点档，偏移 +{} 分钟）", kind, hour, offsetMin);
             runJob(kind, today, true);
         }
     }
@@ -208,7 +271,7 @@ public class WbCreditAutomationService {
                 log.warn("[WBAUTO] {} 账号 {} 失败：{}", kind, acc.getLabel(), e.getMessage());
             }
             if (i < accounts.size() - 1) {
-                try { Thread.sleep(ACCOUNT_DELAY_MS); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); }
+                try { Thread.sleep(pacedDelay(ACCOUNT_DELAY_MS)); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); }
             }
         }
 
@@ -332,7 +395,7 @@ public class WbCreditAutomationService {
                 credit += rc; energy += re;
                 detail.add(acc.getLabel() + "：领奖「" + t.getString("title") + "」 +" + rc + "c +" + re + "e");
             }
-            Thread.sleep(CLAIM_DELAY_MS);
+            Thread.sleep(pacedDelay(CLAIM_DELAY_MS));
         }
         return new long[]{claimed, credit, energy};
     }
@@ -438,7 +501,7 @@ public class WbCreditAutomationService {
         for (WbTaskEventChains.Chain chain : chains) {
             sendChain(c, chain);
             sent++;
-            Thread.sleep(500);
+            Thread.sleep(pacedDelay(500));
         }
         if (sent > 0) detail.add(acc.getLabel() + "：" + code + " 已发 " + sent + " 条链（" + task.getString("title") + "）");
         return sent;
@@ -456,7 +519,7 @@ public class WbCreditAutomationService {
             JSONObject expert = experts.getJSONObject(i);
             try {
                 growth.reportDesktopEvents(c, WbTaskEventChains.expertSummonEvents(expert));
-                Thread.sleep(500);
+                Thread.sleep(pacedDelay(500));
                 JSONObject chat = growth.openConversation(c, expert.getString("expertId"));
                 if (chat == null) continue;
                 String convId = chat.getString("conversationId");
@@ -494,7 +557,7 @@ public class WbCreditAutomationService {
             expert.put("categories", new JSONArray());
         }
         growth.reportDesktopEvents(c, WbTaskEventChains.expertSummonEvents(expert));
-        Thread.sleep(500);
+        Thread.sleep(pacedDelay(500));
         JSONObject chat = growth.openConversation(c, expert.getString("expertId"));
         if (chat == null) throw new IllegalStateException("Expert_lighthouse 无法打开真实会话");
         String convId = chat.getString("conversationId");
@@ -558,7 +621,7 @@ public class WbCreditAutomationService {
         expert.put("version", "1.0.0");
         expert.put("categories", new JSONArray());
         growth.reportDesktopEvents(c, WbTaskEventChains.expertSummonEvents(expert));
-        Thread.sleep(500);
+        Thread.sleep(pacedDelay(500));
         JSONObject chat = growth.openConversation(c, expertId);
         if (chat == null) throw new IllegalStateException("无法打开真实会话（" + expertName + "）");
         String convId = chat.getString("conversationId");
@@ -601,7 +664,7 @@ public class WbCreditAutomationService {
                 } catch (Exception e) {
                     log.warn("[WBAUTO] streak 兑换 {} {} 失败：{}", acc.getLabel(), tier, e.getMessage());
                 }
-                Thread.sleep(CLAIM_DELAY_MS);
+                Thread.sleep(pacedDelay(CLAIM_DELAY_MS));
             }
         }
         int chances = growth.lotteryChances(c);
@@ -612,7 +675,7 @@ public class WbCreditAutomationService {
                 log.warn("[WBAUTO] lottery {} 抽奖失败：{}", acc.getLabel(), e.getMessage());
                 break;
             }
-            Thread.sleep(CLAIM_DELAY_MS);
+            Thread.sleep(pacedDelay(CLAIM_DELAY_MS));
         }
         if (pending != null) detail.add(acc.getLabel() + "：" + pending);
         return credit;

@@ -5,14 +5,17 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-04（**新增 TRAE 企业版通道**：手动粘贴凭据
-> （回调整段 URL/裸 JWT/refresh_token 三形态自动识别）+ 企业版 Exchange 轮换刷新 +
-> SOLO 协议对话，provider=`trae-cn`，模型前缀 `trae:`；企业版协议差异实测记录见第八节；
-> 2026-12-04 补：`priority_providers` 账号最优先配置（V34）+ TRAE 展示链 byId 匹配修复 +
-> 企业额度查询补带 soloHeaders 鉴权（原 401 恒显「额度未知」）+
-> 账号池展示行启停：勾选框/开关只对 WorkBuddy 池账号（removable 标记）渲染，
-> Qoder/TRAE 展示行不支持启停，`pool/enabled` 对非池 id 返回「账号不在池中」而非「无权操作」；
-> 此前 2026-11-30 同步 xdpool 3.0.7：Codex CLI 三条 11128 指纹改写、积分业务码 14018/14003
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-08（**积分自动化节奏伪装**（xdpool 457f68d 同步，
+> 原 3.0.7 基线上游新增的修复，见第十四节「节奏伪装」）：固定 800ms 间隔 + 精确整点触发
+> 是风控机器签名（xdpool 实测 27/38 账号 refresh token 集中吊销），改为「基础 6s + 0~6s 均匀
+> 抖动」账号/领奖/链间节奏 + 槽位确定性分钟偏移（FNV-1a(日期T小时) mod 46，同小时各任务共享
+> 同一偏移，KINDS 顺序里 events 先于 tasks 的当场收奖链不变）；应急开关
+> `wxyd.wbgateway.automation-legacy-pacing=true` 还原旧节奏。此前 2026-12-04：新增 TRAE
+> 企业版通道（手动粘贴凭据（回调整段 URL/裸 JWT/refresh_token 三形态自动识别）+ 企业版
+> Exchange 轮换刷新 + SOLO 协议对话，provider=`trae-cn`，模型前缀 `trae:`；企业版协议差异
+> 实测记录见第八节；`priority_providers` 账号最优先配置（V34）+ TRAE 展示链 byId 匹配修复 +
+> 企业额度查询补带 soloHeaders 鉴权 + 账号池展示行启停只对 WorkBuddy 池账号渲染；
+> 2026-11-30 同步 xdpool 3.0.7：Codex CLI 三条 11128 指纹改写、积分业务码 14018/14003
 > 优先匹配、风控码补 11141）。
 > 前次改动：用量表实际模型改记真实上游模型 + 账号池单账号启停开关 + 调用明细加 ID 列；
 > 开关关=只能用免费模型（两处付费回退泄漏收紧）+ Qoder 免费日额度只屏蔽免费模型。
@@ -719,6 +722,38 @@ CN 域名、管理员启用（`enabled`）、未判死（`credentialDeadUntilMs`
 顶层 `current/target` 恒 0），`runTasks`/`runEvents`/`sendExpertChains` 统一经
 `progressOf()` 读取（顶层缺失回退嵌套，照 xdpool `parseTask`）——否则达标任务
 永远判不出可领。
+
+### 节奏伪装（2026-12-08，xdpool 457f68d 同步）
+
+**为什么**：固定 800ms 账号间隔 + 精确整点触发本身就是风控机器签名。xdpool 实测
+2026-11-27：三轮自动化以恒定 800ms 节奏跑完全部账号后 59 分钟内，27/38 个国内账号的
+refresh token 被 idsvc 集中吊销——恒定间隔 + 整点起点 + 每小时重复，是教科书式的
+自动化特征。被识别的代价是账号风控 403 → 冷却 6h 需申诉。
+
+**两个改动**（业务逻辑、请求形状、job 顺序都不变）：
+
+1. **间隔加抖动** `WbCreditAutomationService.pacedDelay(baseMs)`：
+   `基础间隔 + [0, 6s) 均匀抖动`。基础账号间隔 800→6000ms（xdpool 默认同值）；
+   适用位点：账号间、tasks 领奖间、streak 兑换/抽奖间、事件链循环间、专家召唤后——
+   全部照 xdpool main 对应位点。**协议要求的固定间隔不参与抖动**：
+   `EVENT_SCORE_WAIT_MS`（评分落地 9s）、`EXPERT_GAP_MS`（合并计分间隔 6s）、
+   外观链 2s 保持原值。
+2. **整点内确定性分钟偏移** `slotMinuteOffset(slot)`：定时档位不再整点 0 分触发，
+   延后 `FNV-1a("日期T小时") mod 46` 分钟（0~45，span=45）。偏移**从槽位字符串派生
+   而非每次随机**：同一槽位每次算出同一分钟，重启/重复 tick/手动执行都不会提前
+   触发双花当日档位。**同小时各任务共享同一偏移**（不按 kind 再混盐）——保证
+   KINDS 顺序里 11 点档 events 先于 tasks 的「当场收奖」链不变。wxyd 的 tick 本就只扫
+   当前小时（`lastRunDate` 当天幂等），无跨小时补跑语义，与 xdpool「过点槽位立即补跑」
+   天然等价。
+
+**应急开关**：`wxyd.wbgateway.automation-legacy-pacing=true`（application.yml 默认 false）
+还原旧固定间隔（各处封顶 800ms、关闭抖动；整点偏移不受此开关影响——xdpool 用环境变量
+逐项调节的做法在 wxyd 收敛为一个布尔开关）。日志行会带偏移量：
+`[WBAUTO] 定时执行 tasks（11 点档，偏移 +18 分钟）`。
+
+**检查清单补充**：改事件链 sleep 间隔时先分清「调度间隔」（走 `pacedDelay`，可抖）
+与「协议间隔」（评分等待/合并计分/外观 2s，抖了就破坏计分语义）；新增 sleep 位点
+对照 xdpool main 的 scheduler.ts 同位置取齐。
 
 ### 端点速查（新增部分）
 

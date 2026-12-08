@@ -64,3 +64,7 @@ wxyd:
       enable-ai-search: false        # 透传上游服务端联网检索 web_search（依赖上游支持，先实测再开）
       memory-file: "data/dayinfo-agent/memory.md"
       report-dir: "data/dayinfo-agent/reports"
+  wbgateway:
+    # 积分自动化节奏伪装（xdpool 457f68d 同步）：默认「6s+抖动间隔 + 整点内偏移」；
+    # true 还原旧固定间隔（各处封顶 800ms，抖动关闭；整点偏移不受影响）——应急用，一般不动
+    automation-legacy-pacing: false

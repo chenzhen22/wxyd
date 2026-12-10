@@ -10,21 +10,34 @@
 
     /* ---------- 常量 ---------- */
 
-    /** 机器人图标（变体 A：白球托底 + 蓝色圆头，原创 SVG） */
+    /** 机器人图标（变体 A：白球托底 + 蓝色圆头，原创 SVG）。
+     *  SMIL 动态形象：眼睛 4s 周期瞪大回缩、头部 6s 周期轻摇一次（rotate 绕 32,36，
+     *  不依赖 transform-origin，兼容老 WebView）；悬浮球/面板头像/空态三处共用。 */
     var ICON_SVG = '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
         '<defs><linearGradient id="cbBody" x1="0" y1="0" x2="0" y2="1">' +
         '<stop offset="0" stop-color="#62ADFF"/><stop offset="1" stop-color="#3D7FFF"/></linearGradient></defs>' +
-        '<line x1="32" y1="9" x2="32" y2="17" stroke="#3D7FFF" stroke-width="2.6" stroke-linecap="round"/>' +
-        '<circle cx="32" cy="7" r="3.6" fill="#FFB13D"/><circle cx="30.9" cy="5.9" r="1.1" fill="#FFE0AC"/>' +
         '<rect x="5.5" y="29" width="4.5" height="11" rx="2.2" fill="#3D7FFF"/>' +
         '<rect x="54" y="29" width="4.5" height="11" rx="2.2" fill="#3D7FFF"/>' +
+        '<g>' +
+        '<animateTransform attributeName="transform" type="rotate" ' +
+        'values="0 32 36;-4 32 36;4 32 36;-3 32 36;0 32 36;0 32 36" ' +
+        'keyTimes="0;0.06;0.12;0.18;0.24;1" dur="6s" repeatCount="indefinite"/>' +
+        '<line x1="32" y1="9" x2="32" y2="17" stroke="#3D7FFF" stroke-width="2.6" stroke-linecap="round"/>' +
+        '<circle cx="32" cy="7" r="3.6" fill="#FFB13D"/><circle cx="30.9" cy="5.9" r="1.1" fill="#FFE0AC"/>' +
         '<rect x="9.5" y="16.5" width="45" height="39" rx="15" fill="url(#cbBody)"/>' +
         '<rect x="15.5" y="22.5" width="33" height="27" rx="11" fill="#FFFFFF" opacity="0.95"/>' +
-        '<circle cx="25.2" cy="33.4" r="4.2" fill="#2B5A9E"/><circle cx="38.8" cy="33.4" r="4.2" fill="#2B5A9E"/>' +
-        '<circle cx="26.7" cy="31.8" r="1.5" fill="#FFFFFF"/><circle cx="40.3" cy="31.8" r="1.5" fill="#FFFFFF"/>' +
+        '<circle cx="25.2" cy="33.4" r="4.2" fill="#2B5A9E">' +
+        '<animate attributeName="r" values="4.2;5.4;4.2;4.2" keyTimes="0;0.15;0.3;1" dur="4s" repeatCount="indefinite"/></circle>' +
+        '<circle cx="38.8" cy="33.4" r="4.2" fill="#2B5A9E">' +
+        '<animate attributeName="r" values="4.2;5.4;4.2;4.2" keyTimes="0;0.15;0.3;1" dur="4s" repeatCount="indefinite"/></circle>' +
+        '<circle cx="26.7" cy="31.8" r="1.5" fill="#FFFFFF">' +
+        '<animate attributeName="r" values="1.5;1.9;1.5;1.5" keyTimes="0;0.15;0.3;1" dur="4s" repeatCount="indefinite"/></circle>' +
+        '<circle cx="40.3" cy="31.8" r="1.5" fill="#FFFFFF">' +
+        '<animate attributeName="r" values="1.5;1.9;1.5;1.5" keyTimes="0;0.15;0.3;1" dur="4s" repeatCount="indefinite"/></circle>' +
         '<ellipse cx="20.6" cy="39.6" rx="2.7" ry="1.7" fill="#FFB3C1" opacity="0.85"/>' +
         '<ellipse cx="43.4" cy="39.6" rx="2.7" ry="1.7" fill="#FFB3C1" opacity="0.85"/>' +
         '<path d="M27.5 39.8 Q32 44.2 36.5 39.8" stroke="#2B5A9E" stroke-width="2.3" fill="none" stroke-linecap="round"/>' +
+        '</g>' +
         '</svg>';
 
     var STORE_PREFIX = 'wxyd-chatbot-';       // + userId（null 也作字面量 'null'）
@@ -179,7 +192,7 @@
         var c = conv();
         var msgs = (c && Array.isArray(c.messages)) ? c.messages : [];
         if (!msgs.length) {
-            $('#cbMsgs').html('<div class="cb-empty"><div class="cb-empty-ico">' + ICON_SVG + '</div>问我任何问题～</div>');
+            $('#cbMsgs').html('<div class="cb-empty"><div class="cb-empty-ico">' + ICON_SVG + '</div>我是小泽，问我任何问题～</div>');
             return;
         }
         var html = '';
@@ -187,7 +200,7 @@
             if (!m || (m.role !== 'user' && m.role !== 'assistant')) return; // 损坏元素跳过
             html += '<div class="cb-msg ' + esc(m.role) + '">' + esc(m.content == null ? '' : m.content) + '</div>';
         });
-        $('#cbMsgs').html(html || '<div class="cb-empty"><div class="cb-empty-ico">' + ICON_SVG + '</div>问我任何问题～</div>');
+        $('#cbMsgs').html(html || '<div class="cb-empty"><div class="cb-empty-ico">' + ICON_SVG + '</div>我是小泽，问我任何问题～</div>');
         scrollBottom();
     }
 
@@ -372,10 +385,10 @@
             $('head').append($style);
         }
         if (!document.getElementById('cbBall')) {
-            var ball = '<div id="cbBall" title="小助手">' + ICON_SVG + '</div>';
+            var ball = '<div id="cbBall" title="小泽">' + ICON_SVG + '</div>';
             var panel = '<div id="cbPanel">' +
                 '<div class="cb-head">' + ICON_SVG +
-                '<div class="cb-head-title"><div class="cb-head-name">小助手</div><div class="cb-head-sub">在线 · 有问必答</div></div>' +
+                '<div class="cb-head-title"><div class="cb-head-name">小泽</div><div class="cb-head-sub">我是小泽 · 有问必答</div></div>' +
                 '<div class="cb-head-cur" id="cbHeadTitle"></div>' +
                 '<button class="cb-close" id="cbClose" title="关闭">✕</button></div>' +
                 '<div class="cb-body">' +

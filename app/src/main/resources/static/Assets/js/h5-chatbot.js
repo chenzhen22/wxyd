@@ -72,12 +72,33 @@
     function getUserId() { return _userId === undefined ? null : _userId; }
 
     /** 首次探测 userId（user/info 的 res.body.id）：成功缓存数字，失败缓存 null。
-     *  done/fail 都回调 notify，调用方据此决定何时加载历史 */
+     *  done/fail 都回调 notify，调用方据此决定何时加载历史。
+     *  在途去重：探测中再次调用不发重复请求，回调排入等待队列一起触发 */
+    var _uidWaiters = [];
     function ensureUserId(notify) {
         if (_userId !== undefined) { if (notify) notify(); return; }
+        if (notify) _uidWaiters.push(notify);
+        if (_uidPending) return;
+        _uidPending = true;
         $.get('user/info').done(function (res) {
             _userId = (res && res.body && typeof res.body.id === 'number') ? res.body.id : null;
-        }).fail(function () { _userId = null; }).always(function () { if (notify) notify(); });
+        }).fail(function () { _userId = null; }).always(function () {
+            _uidPending = false;
+            var ws = _uidWaiters; _uidWaiters = [];
+            for (var i = 0; i < ws.length; i++) ws[i]();
+        });
+    }
+    var _uidPending = false;
+
+    /** 平台无关确认框：H5 用 h5.js 的双参 confirm(msg, onOk)；PC 无 h5.js，落到
+     *  原生 confirm（忽略第二参、返回 boolean）——按参数个数探测，两参签名走回调，
+     *  否则按原生返回值执行 onOk（照 group-chat.js gcConfirm 三段式）。 */
+    function cbConfirm(msg, onOk) {
+        if (typeof window.confirm === 'function' && window.confirm.length === 2) {
+            window.confirm(msg, onOk);
+        } else if (window.confirm(msg)) {
+            onOk();
+        }
     }
 
     /* ---------- 状态 ---------- */
@@ -144,7 +165,7 @@
         '.cb-fullbtn{flex:0 0 auto;width:28px;height:28px;border:none;border-radius:8px;background:transparent;' +
         'color:var(--text-3);font-size:14px;cursor:pointer;}' +
         '.cb-head{cursor:default;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}' +
-        '@media (hover:hover) and (pointer:coarse){#cbPanel{width:min(92vw,360px);height:min(70vh,520px);}}' +
+        '@media (hover:none) and (pointer:coarse){#cbPanel{width:min(92vw,360px);height:min(70vh,520px);}}' +
         '@media (max-width:360px){.cb-drawer{width:88px;}}';
 
     /* ---------- localStorage ---------- */
@@ -268,6 +289,12 @@
         var $input = $('#cbInput');
         var text = $input.val().trim();
         if (!text) return;
+        // userId 未探测完（PC 首次）：先等 user/info，避免对话写进 'null' 键
+        // 后被 ensureUserId 回调的 loadConvs() 从真实键重读覆盖（首条消息丢失）
+        if (_userId === undefined) {
+            ensureUserId(function () { send(); });
+            return;
+        }
         if (!currentId || !conv()) createConv();
         var c = conv();
         if (c.title === '新对话') {
@@ -495,7 +522,11 @@
             if (now - lastHeadClick < 300) { lastHeadClick = 0; toggleFull(); return; }
             lastHeadClick = now;
         });
-        $('#cbNew').on('click', function () { createConv(); renderHead(); renderList(); renderMsgs(); $('#cbInput').focus(); });
+        $('#cbNew').on('click', function () {
+            // 同 send()：userId 未就绪先等探测，防新对话写进 'null' 键
+            if (_userId === undefined) { ensureUserId(function () { if (panelOpen) loadConvs(); }); return; }
+            createConv(); renderHead(); renderList(); renderMsgs(); $('#cbInput').focus();
+        });
         $('#cbSend').on('click', send);
         $('#cbInput').on('keydown', function (e) {
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
@@ -517,8 +548,8 @@
             var c = null;
             for (var i = 0; i < convs.length; i++) if (convs[i].id === id) { c = convs[i]; break; }
             var title = (c && c.title) || '新对话';
-            // h5.js 的 confirm(msg, onOk)（非原生，内部 esc）——显式 window. 前缀防裸名歧义
-            window.confirm('确定删除对话「' + title + '」？删除后不可恢复。', function () {
+            // 平台无关确认框（见 cbConfirm）：H5 双参回调版 / PC 原生 boolean 版
+            cbConfirm('确定删除对话「' + title + '」？删除后不可恢复。', function () {
                 deleteConv(id);
                 renderHead(); renderList(); renderMsgs();
             });

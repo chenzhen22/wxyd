@@ -106,6 +106,11 @@
         '.cb-send{flex:0 0 auto;border:none;border-radius:10px;background:#3D7FFF;color:#fff;font-size:13px;' +
         'padding:8px 14px;cursor:pointer;}' +
         '.cb-send:disabled{opacity:.5;cursor:default;}' +
+        '#cbPanel.cb-full{position:fixed;left:0!important;top:0!important;width:100vw;height:100vh;height:100dvh;border-radius:0;}' +
+        '#cbPanel.cb-full .cb-msg{max-width:76%;}' +
+        '.cb-fullbtn{flex:0 0 auto;width:28px;height:28px;border:none;border-radius:8px;background:transparent;' +
+        'color:var(--text-3);font-size:14px;cursor:pointer;}' +
+        '.cb-head{cursor:default;}' +
         '@media (max-width:360px){.cb-drawer{width:88px;}}';
 
     /* ---------- localStorage ---------- */
@@ -359,13 +364,16 @@
         renderHead(); renderList(); renderMsgs();
         var $p = $('#cbPanel');
         $p.addClass('open');
-        // 面板出现在球上方且不出屏（球是 fixed，读 left/top 而非 offset()）
-        var ball = ballPos();
-        var pw = $p.outerWidth(), ph = $p.outerHeight();
-        var left = Math.max(8, Math.min(ball.x + 28 - pw / 2, window.innerWidth - pw - 8));
-        var top = ball.y - ph - 10;
-        if (top < 8) top = Math.min(ball.y + 66, window.innerHeight - ph - 8);
-        $p.css({ left: left + 'px', top: top + 'px' });
+        // 全屏态：inset 由 .cb-full!important 覆盖，跳过球旁定位
+        if (!$p.hasClass('cb-full')) {
+            // 面板出现在球上方且不出屏（球是 fixed，读 left/top 而非 offset()）
+            var ball = ballPos();
+            var pw = $p.outerWidth(), ph = $p.outerHeight();
+            var left = Math.max(8, Math.min(ball.x + 28 - pw / 2, window.innerWidth - pw - 8));
+            var top = ball.y - ph - 10;
+            if (top < 8) top = Math.min(ball.y + 66, window.innerHeight - ph - 8);
+            $p.css({ left: left + 'px', top: top + 'px' });
+        }
         $('#cbInput').focus();
     }
 
@@ -390,6 +398,7 @@
                 '<div class="cb-head">' + ICON_SVG +
                 '<div class="cb-head-title"><div class="cb-head-name">小泽</div><div class="cb-head-sub">我是小泽 · 有问必答</div></div>' +
                 '<div class="cb-head-cur" id="cbHeadTitle"></div>' +
+                '<button class="cb-fullbtn" id="cbFull" title="全屏">⛶</button>' +
                 '<button class="cb-close" id="cbClose" title="关闭">✕</button></div>' +
                 '<div class="cb-body">' +
                 '<div class="cb-drawer"><div class="cb-drawer-head"><span>对话</span>' +
@@ -411,7 +420,22 @@
 
         bindDrag();
 
-        $('#cbClose').on('click', closePanel);
+        // 全屏切换：⛶ 按钮或 300ms 内双击标题栏（自实现，移动端 dblclick 不可靠）；
+        // ✕/⛶ stopPropagation，点按钮不参与双击判定
+        var lastHeadClick = 0;
+        function toggleFull() {
+            var full = $('#cbPanel').toggleClass('cb-full').hasClass('cb-full');
+            $('#cbFull').text(full ? '⤡' : '⛶').attr('title', full ? '退出全屏' : '全屏');
+            if (full) $('#cbPanel').css({ left: '0', top: '0' }); else $('#cbPanel').css({ left: '', top: '' });
+        }
+        $('#cbFull').on('click', function (e) { e.stopPropagation(); toggleFull(); });
+        $('#cbClose').on('click', function (e) { e.stopPropagation(); closePanel(); });
+        $('.cb-head').on('click', function (e) {
+            if ($(e.target).closest('button').length) return; // ✕/⛶ 不算双击
+            var now = Date.now();
+            if (now - lastHeadClick < 300) { lastHeadClick = 0; toggleFull(); return; }
+            lastHeadClick = now;
+        });
         $('#cbNew').on('click', function () { createConv(); renderHead(); renderList(); renderMsgs(); $('#cbInput').focus(); });
         $('#cbSend').on('click', send);
         $('#cbInput').on('keydown', function (e) {

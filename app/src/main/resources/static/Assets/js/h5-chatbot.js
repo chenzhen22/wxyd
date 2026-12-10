@@ -1,9 +1,10 @@
 /* ============================================================
-   H5 悬浮聊天机器人（小泽助手）
-   依赖 h5.js 的全局：$、api/postJSON、esc、H5State（加载顺序 h5.js → 本文件）。
-   自包含 IIFE：样式/图标/DOM 全部注入，不污染 h5 主题样式表。
-   对话历史存 localStorage（按 userId 键隔离），多轮上下文随请求携带
-   （服务端不持久化）；后端 POST chatbot/chat（Session 鉴权）。
+   小泽聊天机器人（平台无关组件：H5 h5.html 与 PC api.html 共用）
+   宿主只需 jQuery（$）：esc/postJSON/userId 均由组件自带（IIFE 私有，
+   与 h5.js 的同名全局互不干扰）；userId 惰性调 user/info 缓存。
+   自包含注入：样式/图标/DOM 全部动态生成，不污染宿主样式表。
+   对话历史存 localStorage（按 userId 键隔离，同浏览器双页面共享），
+   多轮上下文随请求携带（服务端不持久化）；后端 POST chatbot/chat（Session 鉴权）。
    ============================================================ */
 (function () {
     'use strict';
@@ -47,6 +48,38 @@
     var STORE_LIMIT = 4 * 1024 * 1024;         // localStorage 容量防御（>4MB 丢最旧对话）
     var BALL_MARGIN = 12;                      // 吸附后距边缘 px
 
+    /* ---------- 平台无关工具（不依赖宿主全局；与 h5.js 的同名全局互不干扰） ---------- */
+
+    /** HTML 转义（照 h5.js esc 实现，IIFE 私有） */
+    function esc(s) {
+        return s == null ? '' : String(s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    /** POST {body:{...}} 包裹的 Result 类接口；X-Requested-With 使拦截器回 401 JSON 而非重定向 */
+    function postJSON(url, body) {
+        return $.ajax({
+            url: url, type: 'POST', contentType: 'application/json', dataType: 'json',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            data: JSON.stringify(body == null ? {} : { body: body })
+        });
+    }
+
+    var _userId = undefined; // undefined=未探测，null=已探测但拿不到（未登录/接口失败）
+
+    /** 当前用户 id（探测完成前返回 null，存储键暂时退化共享） */
+    function getUserId() { return _userId === undefined ? null : _userId; }
+
+    /** 首次探测 userId（user/info 的 res.body.id）：成功缓存数字，失败缓存 null。
+     *  done/fail 都回调 notify，调用方据此决定何时加载历史 */
+    function ensureUserId(notify) {
+        if (_userId !== undefined) { if (notify) notify(); return; }
+        $.get('user/info').done(function (res) {
+            _userId = (res && res.body && typeof res.body.id === 'number') ? res.body.id : null;
+        }).fail(function () { _userId = null; }).always(function () { if (notify) notify(); });
+    }
+
     /* ---------- 状态 ---------- */
 
     var convs = [];        // [{id,title,messages:[{role,content}],createdAt,updatedAt}] 新的在前
@@ -61,7 +94,7 @@
         'cursor:pointer;z-index:40;touch-action:none;user-select:none;-webkit-user-select:none;transition:box-shadow .2s;}' +
         '#cbBall:active{box-shadow:0 6px 18px rgba(30,80,180,.4);}' +
         '#cbBall svg{width:42px;height:42px;pointer-events:none;}' +
-        '#cbPanel{position:fixed;width:min(92vw,360px);height:min(70vh,520px);border-radius:16px;' +
+        '#cbPanel{position:fixed;width:min(92vw,380px);height:min(70vh,560px);border-radius:16px;' +
         'background:var(--glass-3);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);' +
         'border:1px solid var(--border-2);display:none;flex-direction:column;overflow:hidden;' +
         'box-shadow:0 12px 40px rgba(0,0,0,.35);z-index:45;}' +
@@ -111,11 +144,12 @@
         '.cb-fullbtn{flex:0 0 auto;width:28px;height:28px;border:none;border-radius:8px;background:transparent;' +
         'color:var(--text-3);font-size:14px;cursor:pointer;}' +
         '.cb-head{cursor:default;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}' +
+        '@media (hover:hover) and (pointer:coarse){#cbPanel{width:min(92vw,360px);height:min(70vh,520px);}}' +
         '@media (max-width:360px){.cb-drawer{width:88px;}}';
 
     /* ---------- localStorage ---------- */
 
-    function storeKey() { return STORE_PREFIX + window.H5State.userId; }
+    function storeKey() { return STORE_PREFIX + getUserId(); }
 
     function loadConvs() {
         try {
@@ -372,14 +406,28 @@
 
     function openPanel() {
         panelOpen = true;
-        loadConvs();
-        if (!currentId) createConv();
-        renderHead(); renderList(); renderMsgs();
         var $p = $('#cbPanel');
         $p.addClass('open');
         // 全屏态：inset 由 .cb-full!important 覆盖，跳过球旁定位
         if (!$p.hasClass('cb-full')) positionPanelNearBall();
         $('#cbInput').focus();
+        if (_userId !== undefined) {
+            // userId 已就绪：原同步加载路径
+            loadConvs();
+            if (!currentId) createConv();
+            renderHead(); renderList(); renderMsgs();
+        } else {
+            // userId 未探测完（PC 首次进入）：先渲染空态占位，
+            // user/info 返回后（ensureUserId 回调）再真正加载历史
+            renderHead(); renderList(); renderMsgs();
+            $('#cbConvList').html('<div style="padding:8px 6px;font-size:11px;color:var(--text-5)">加载中…</div>');
+            ensureUserId(function () {
+                if (!panelOpen) return; // 期间面板已关，无需填充
+                loadConvs();
+                if (!currentId) createConv();
+                renderHead(); renderList(); renderMsgs();
+            });
+        }
     }
 
     function closePanel() {

@@ -110,7 +110,7 @@
         '#cbPanel.cb-full .cb-msg{max-width:76%;}' +
         '.cb-fullbtn{flex:0 0 auto;width:28px;height:28px;border:none;border-radius:8px;background:transparent;' +
         'color:var(--text-3);font-size:14px;cursor:pointer;}' +
-        '.cb-head{cursor:default;}' +
+        '.cb-head{cursor:default;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}' +
         '@media (max-width:360px){.cb-drawer{width:88px;}}';
 
     /* ---------- localStorage ---------- */
@@ -357,6 +357,19 @@
 
     /* ---------- 面板开合 ---------- */
 
+    /** 面板定位在悬浮球上方且不出屏（球是 fixed，读 left/top 而非 offset()）。
+     *  openPanel 与退出全屏共用——#cbPanel 基础样式无 left/top 兜底，内联值一旦
+     *  清空，fixed 元素会落回 body 流位置（视口外不可见）。 */
+    function positionPanelNearBall() {
+        var $p = $('#cbPanel');
+        var ball = ballPos();
+        var pw = $p.outerWidth(), ph = $p.outerHeight();
+        var left = Math.max(8, Math.min(ball.x + 28 - pw / 2, window.innerWidth - pw - 8));
+        var top = ball.y - ph - 10;
+        if (top < 8) top = Math.min(ball.y + 66, window.innerHeight - ph - 8);
+        $p.css({ left: left + 'px', top: top + 'px' });
+    }
+
     function openPanel() {
         panelOpen = true;
         loadConvs();
@@ -365,15 +378,7 @@
         var $p = $('#cbPanel');
         $p.addClass('open');
         // 全屏态：inset 由 .cb-full!important 覆盖，跳过球旁定位
-        if (!$p.hasClass('cb-full')) {
-            // 面板出现在球上方且不出屏（球是 fixed，读 left/top 而非 offset()）
-            var ball = ballPos();
-            var pw = $p.outerWidth(), ph = $p.outerHeight();
-            var left = Math.max(8, Math.min(ball.x + 28 - pw / 2, window.innerWidth - pw - 8));
-            var top = ball.y - ph - 10;
-            if (top < 8) top = Math.min(ball.y + 66, window.innerHeight - ph - 8);
-            $p.css({ left: left + 'px', top: top + 'px' });
-        }
+        if (!$p.hasClass('cb-full')) positionPanelNearBall();
         $('#cbInput').focus();
     }
 
@@ -426,7 +431,13 @@
         function toggleFull() {
             var full = $('#cbPanel').toggleClass('cb-full').hasClass('cb-full');
             $('#cbFull').text(full ? '⤡' : '⛶').attr('title', full ? '退出全屏' : '全屏');
-            if (full) $('#cbPanel').css({ left: '0', top: '0' }); else $('#cbPanel').css({ left: '', top: '' });
+            if (!full) {
+                // 退出全屏：.cb-full 已移除、面板回到 fixed 流，必须重跑球旁定位
+                // （不能清空内联 left/top——基础样式无兜底，面板会落到视口外）
+                positionPanelNearBall();
+                lastHeadClick = 0; // 防跨状态残留：退出全屏后立即的双击重新起算
+            }
+            // 进入全屏不清内联：.cb-full 的 !important 已覆盖，保留原值便于退出恢复
         }
         $('#cbFull').on('click', function (e) { e.stopPropagation(); toggleFull(); });
         $('#cbClose').on('click', function (e) { e.stopPropagation(); closePanel(); });

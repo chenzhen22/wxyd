@@ -424,6 +424,118 @@ public class DayInfoAgentTools {
         return out;
     }
 
+    /* ==================== fetch_page ==================== */
+
+    /** fetch_page 正文回灌上限（字符）：足够模型读到天气/价格等实况数据，又不撑爆上下文 */
+    private static final int FETCH_TEXT_MAX = 6000;
+    /** fetch_page 响应体上限（与检索源同策略，防异常大响应拖垮内存） */
+    private static final long FETCH_MAX_BODY = 4L * 1024 * 1024;
+    /** fetch_page 抓取超时（秒）：单页一次网络往返，不必给到检索源那样宽 */
+    private static final int FETCH_TIMEOUT_SEC = 20;
+
+    /** 内网/保留地址段（SSRF 防护）：逐段匹配 hostname，命中即拒 */
+    private static final Pattern PRIVATE_HOST = Pattern.compile(
+            "^(127\\.|10\\.|192\\.168\\.|169\\.254\\.|0\\.|\\[::1\\]|localhost$|"
+                    + "172\\.(1[6-9]|2\\d|3[01])\\.|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.)");
+
+    /**
+     * 抓取指定 URL 的网页正文（纯文本提取），供模型「点开搜索结果里的链接」读实时内容
+     * （天气/价格/比分等实况不在搜索结果标题里，必须打开页面才有）。
+     * <p>
+     * 安全：仅 http/https；拦截内网/保留地址（SSRF）；响应体 ≤4MB；正文 ≤6000 字符截断；
+     * 上限 20s 超时。非 HTML（JSON/纯文本等）按字面返回截断。失败如实回报错误，不抛异常。
+     * <p>
+     * 返回 {@code {ok, url, title, text, length}} 或 {@code {ok:false, url, error, hint}}。
+     */
+    public JSONObject fetchPage(String urlArg) {
+        JSONObject out = new JSONObject();
+        String url = urlArg == null ? "" : urlArg.trim();
+        out.put("url", url);
+        if (url.isEmpty()) {
+            out.put("ok", false);
+            out.put("error", "url 不能为空");
+            return out;
+        }
+        java.net.URI uri;
+        try {
+            uri = new java.net.URI(url);
+        } catch (Exception e) {
+            out.put("ok", false);
+            out.put("error", "url 格式非法");
+            return out;
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            out.put("ok", false);
+            out.put("error", "仅支持 http/https 链接");
+            return out;
+        }
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
+        if (host.isEmpty() || PRIVATE_HOST.matcher(host).find()) {
+            out.put("ok", false);
+            out.put("error", "该地址不允许抓取");
+            out.put("hint", "只能抓取公网网页；搜索结果里的链接一般都可抓");
+            return out;
+        }
+
+        Request req = new Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .get()
+                .build();
+        OkHttpClient fc = client.newBuilder()
+                .connectTimeout(FETCH_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .readTimeout(FETCH_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .callTimeout(FETCH_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .build();
+        try (Response resp = fc.newCall(req).execute()) {
+            if (!resp.isSuccessful()) {
+                out.put("ok", false);
+                out.put("error", "HTTP " + resp.code());
+                out.put("hint", "该页打不开（可能反爬/已失效），换搜索结果里的其它链接试");
+                return out;
+            }
+            byte[] raw = bodyBytes(resp);
+            if (raw.length > FETCH_MAX_BODY) {
+                out.put("ok", false);
+                out.put("error", "页面过大（" + (raw.length / 1024) + "KB）");
+                return out;
+            }
+            String body = decode(raw);
+            Document doc = Jsoup.parse(body, url);
+            String title = doc.title() == null ? "" : doc.title().trim();
+            // 去掉脚本/样式后取正文文本；空白行压缩成单换行，模型读起来省 token
+            doc.select("script,style,noscript,iframe,header,footer,nav").remove();
+            String text = doc.body() == null ? "" : doc.body().wholeText()
+                    .replaceAll("[ \\t\\x0B\\f\\r]+", " ")
+                    .replaceAll("\\n{3,}", "\n\n")
+                    .trim();
+            if (text.isEmpty()) {
+                out.put("ok", false);
+                out.put("error", "页面没有可提取的正文（可能是纯脚本渲染）");
+                out.put("title", title);
+                out.put("hint", "换其它链接或直接基于标题归纳");
+                return out;
+            }
+            boolean truncated = text.length() > FETCH_TEXT_MAX;
+            if (truncated) {
+                text = text.substring(0, FETCH_TEXT_MAX);
+            }
+            out.put("ok", true);
+            out.put("title", title);
+            out.put("text", text);
+            out.put("length", text.length());
+            out.put("truncated", truncated);
+            return out;
+        } catch (Exception e) {
+            out.put("ok", false);
+            out.put("error", shortErr(e));
+            out.put("hint", "该页抓取失败，换搜索结果里的其它链接试");
+            return out;
+        }
+    }
+
     /** 单个检索源的执行体（失败须抛异常，由 {@link #runSource} 统一转成状态） */
     private interface SourceSearch {
         List<JSONObject> search() throws Exception;

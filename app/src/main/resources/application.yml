@@ -60,6 +60,8 @@ wxyd:
     # true 还原旧固定间隔（各处封顶 800ms，抖动关闭；整点偏移不受影响）——应急用，一般不动
     automation-legacy-pacing: false
   # H5 聊天机器人（ChatBotService）：经内置模型网关回答，Key 只存服务端。
-  # Key 配置在 env.properties（wxyd.chatbot.gateway-key，模板见 env.properties.example）；
-  # ⚠️ 勿在此定义该键——yml 优先级高于 env.properties，空串会遮蔽外部真实配置
+  # 键值全部只放 env.properties（模板见 env.properties.example）：
+  #   wxyd.chatbot.gateway-key   —— 网关 Key（管理员属主）
+  #   wxyd.chatbot.web-search    —— 联网搜索开关（默认 true，false=仅注入当前日期）
+  # ⚠️ 勿在此定义这些键——yml 优先级高于 env.properties，空串/false 会遮蔽外部真实配置
   # （2026-12-09 教训：部署后接口一直报「机器人未配置」）

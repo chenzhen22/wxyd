@@ -454,8 +454,15 @@
         });
         $('#cbConvList').on('click', '.cb-conv-del', function (e) {
             e.stopPropagation();
-            deleteConv($(this).data('del'));
-            renderHead(); renderList(); renderMsgs();
+            var id = $(this).data('del');
+            var c = null;
+            for (var i = 0; i < convs.length; i++) if (convs[i].id === id) { c = convs[i]; break; }
+            var title = (c && c.title) || '新对话';
+            // h5.js 的 confirm(msg, onOk)（非原生，内部 esc）——显式 window. 前缀防裸名歧义
+            window.confirm('确定删除对话「' + title + '」？删除后不可恢复。', function () {
+                deleteConv(id);
+                renderHead(); renderList(); renderMsgs();
+            });
         });
 
         // 登录态变化后重载对话（userId 键切换）

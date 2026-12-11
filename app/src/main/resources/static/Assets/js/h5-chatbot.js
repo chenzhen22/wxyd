@@ -160,7 +160,8 @@
         '.cb-send{flex:0 0 auto;border:none;border-radius:10px;background:#3D7FFF;color:#fff;font-size:13px;' +
         'padding:8px 14px;cursor:pointer;}' +
         '.cb-send:disabled{opacity:.5;cursor:default;}' +
-        '#cbPanel.cb-full{position:fixed;left:0!important;top:0!important;width:100vw;height:100vh;height:100dvh;border-radius:0;}' +
+        '#cbPanel.cb-full{position:fixed;left:0!important;top:0!important;width:100vw;height:100vh;height:100dvh;border-radius:0;' +
+        'z-index:200;}' + /* PC(api.html) fixed 顶栏 z-index:99、高 60px 会盖住全屏面板标题栏——还原/关闭按钮点不到，必须压过顶栏 */
         '#cbPanel.cb-full .cb-msg{max-width:76%;}' +
         '.cb-fullbtn{flex:0 0 auto;width:28px;height:28px;border:none;border-radius:8px;background:transparent;' +
         'color:var(--text-3);font-size:14px;cursor:pointer;}' +

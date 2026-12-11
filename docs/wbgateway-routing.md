@@ -342,7 +342,7 @@ TTL 5 分钟重扫。
 |------|------|------|
 | ExchangeToken | `api.trae.com.cn`，body 带 ClientID/ClientSecret:"-" | **`console.enterprise.trae.cn`，body 只有 `{RefreshToken}`**（响应信封 `{code:0,Data:{Token,RefreshToken,...}}`；code=30021=RT 失效） |
 | 控制台「个人令牌」页 | — | **签发的 API token 不能当 IDE 凭据**（batch_get_detail_param 实测 401） |
-| IDE 模型目录 | batch_get_detail_param 下发完整列表 | **企业租户返回空**——模型名直传，目录走内置表 `TraeCatalog.enterpriseFallback()`（glm-5.3/Doubao/Kimi/DeepSeek 等 16 个，channel=solo_agent） |
+| IDE 模型目录 | batch_get_detail_param 下发完整列表 | **企业租户返回空**——模型名直传，目录走内置表 `TraeCatalog.enterpriseFallback()`（glm-5.3/Doubao/Kimi/DeepSeek 等 17 个（2026-12-11 补 glm-5.3-flash），channel=solo_agent） |
 | 模型名形态 | 目录 config_name | **个人目录大驼峰 Doubao 名 4001；小写 `glm-5.3` 实测可通**（真实上游 `ep-…` 端点） |
 | 对话 | 同端点同协议 | 同端点同 SOLO SSE；**必须带全套版本头（X-App-Version-Code 缺了报 4001 binding）**；4011 有时是参数错不是限流（换对模型名即通） |
 | refresh_token 生命周期 | 轮换 | 轮换（一次有效，换新必须回写）；**IDE 回调里的 userJwt.Token 直用 14 天**（payload.data.user_id/tob_tenant_id 可解析 uid/租户） |
@@ -388,7 +388,7 @@ JWT 直用模式没有 refresh_token（`refreshable=false`，status 里可见）
   > … 顺序即优先级）合并同名模型（取 rank 最小）；过滤 `usage≠chat_completion` /
   `config_switch=false` / `is_invisible_to_user=true` / `is_custom_model=true`。
   live 缓存 10min、**空结果也缓存 30s**（未登录时每次列模型都打 HTTP 的 xdpool 教训）。
-  **企业租户 live 恒空 → 退企业内置表** `enterpriseFallback()`（16 个模型，channel=solo_agent，
+  **企业租户 live 恒空 → 退企业内置表** `enterpriseFallback()`（17 个模型，2026-12-11 补 glm-5.3-flash，channel=solo_agent，
   实测 glm-5.3 可通）；个人版兼容场景退 xdpool 17 条兜底表。
 - **企业版无免费模型**：`TraeCatalog.freeIds()` 恒空——静默映射（开关关）不会把流量导到
   TRAE；目录里 creditsRate=0 的模型也不标免费，避免企业额度被当免费额度消耗。

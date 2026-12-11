@@ -180,6 +180,7 @@ public class TraeCatalog implements ModelCatalog {
      */
     private static final String[][] ENTERPRISE_FALLBACK = {
             {"glm-5.3", "GLM-5.3"},
+            {"glm-5.3-flash", "GLM-5.3-Flash"},
             {"glm-5.3-flashx", "GLM-5.3-FlashX"},
             {"Doubao-Seed-Evolving", "Doubao-Seed-Evolving"},
             {"doubao-seed-2.1-pro", "Doubao Seed 2.1 Pro"},

@@ -177,7 +177,7 @@ public class TraeProvider implements UpstreamProvider {
         row.put("domain", "");
         long[] u = client.usage();
         row.put("credits", u[0] >= 0 ? u[0] : null);
-        row.put("creditsError", u[0] < 0 ? "额度未知" : null);
+        row.put("creditsError", u[0] < 0 ? "不限/额度未知" : null);
         row.put("expiresAtMs", c.expiresAtMs);
         if (client.refreshTokenDead()) row.put("credentialDeadUntilMs", 1L);
         rows.add(row);

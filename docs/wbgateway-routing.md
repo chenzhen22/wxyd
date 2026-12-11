@@ -5,7 +5,9 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-08（**积分自动化节奏伪装**（xdpool 457f68d 同步，
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-11（**TRAE 企业额度空列表修正**：不限量套餐
+> 返回空资源包列表，此前误判「额度 0/用完」，现返回 -1 显示「不限/额度未知」。此前 2026-12-08
+> **积分自动化节奏伪装**（xdpool 457f68d 同步，
 > 原 3.0.7 基线上游新增的修复，见第十四节「节奏伪装」）：固定 800ms 间隔 + 精确整点触发
 > 是风控机器签名（xdpool 实测 27/38 账号 refresh token 集中吊销），改为「基础 6s + 0~6s 均匀
 > 抖动」账号/领奖/链间节奏 + 槽位确定性分钟偏移（FNV-1a(日期T小时) mod 46，同小时各任务共享
@@ -357,7 +359,7 @@ TTL 5 分钟重扫。
 | 对话 | `POST {agentHost}/api/agent/v3/llm_utils_chat`（SOLO SSE） |
 | 模型目录 | `POST {agentHost}/api/ide/v1/batch_get_detail_param`（企业版恒空→内置表） |
 | 换 token（企业版） | `POST {entHost}/cloudide/api/v3/trae/oauth/ExchangeToken`，body `{RefreshToken}` |
-| 企业额度 | `POST {ugHost}/trae/api/v2/pay/ide_user_ent_usage`（`{require_usage:true,req_source:2}` + soloHeaders 鉴权），sum(资源包 credits_limit − used)；失败/401 缓存 10 分钟显示「额度未知」 |
+| 企业额度 | `POST {ugHost}/trae/api/v2/pay/ide_user_ent_usage`（`{require_usage:true,req_source:2}` + soloHeaders 鉴权），sum(资源包 credits_limit − used)；**资源包列表为空/无 quota 条目 = 不限量套餐，返回 -1**（2026-12-11 修：此前误判为 0「额度用完」，实际企业版不限量套餐返回空列表），失败/401 也返回 -1 缓存 10 分钟，前端显示「不限/额度未知」 |
 | 鉴权头 | `Authorization: Cloud-IDE-JWT <token>` + X-Uid/X-App-Id/X-Ide-Version(0.1.52)/X-App-Version-Code(20260811)/X-Device-Type:macos/X-OS-Version/X-Device-Brand/Request-Traffic-Type:prod/X-Machine-Id/X-Device-Id（`TraeClient.soloHeaders` 整表） |
 
 ### 凭据形态识别（`TraeClient.exchangeFromInput`）

@@ -358,9 +358,12 @@ public class TraeClient {
                     : resp.getJSONArray("user_entitlement_pack_list") != null
                     ? resp.getJSONArray("user_entitlement_pack_list")
                     : resp.getJSONArray("UserEntitlementPackList");
+            // 空/无 quota 的资源包列表 = 不限量套餐（企业版常见），不能当「额度 0」——
+            // 只有列表里有带 quota 的条目才算得出真实余额；否则 -1（额度未知/不限）
             long remaining = -1;
+            boolean sawQuota = false;
             if (packs != null) {
-                remaining = 0;
+                long sum = 0;
                 for (int i = 0; i < packs.size(); i++) {
                     JSONObject pack = packs.getJSONObject(i);
                     if (pack == null) continue;
@@ -373,12 +376,14 @@ public class TraeClient {
                     long limit = quota.getLongValue("credits_limit");
                     if (limit <= 0) limit = quota.getLongValue("CreditsLimit");
                     if (limit <= 0) continue;
+                    sawQuota = true;
                     JSONObject usageObj = pack.getJSONObject("usage");
                     if (usageObj == null) usageObj = pack.getJSONObject("Usage");
                     long used = usageObj == null ? 0 : usageObj.getLongValue("credits_amount");
                     if (used <= 0 && usageObj != null) used = usageObj.getLongValue("CreditsAmount");
-                    remaining += limit - used;
+                    sum += limit - used;
                 }
+                if (sawQuota) remaining = sum;
             }
             u = new long[]{remaining, -1};
         } catch (Exception e) {

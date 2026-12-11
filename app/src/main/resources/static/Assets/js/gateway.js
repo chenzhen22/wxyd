@@ -750,6 +750,9 @@
                 }
                 if (typeof s.credits === 'number' && s.credits >= 0) {
                     lines.push('企业额度剩余：<b style="color:var(--accent);">' + esc(s.credits) + '</b> credits');
+                } else {
+                    // -1 = 资源包列表为空（不限量套餐）或查询失败——显式说明而非隐藏
+                    lines.push('企业额度：<span style="color:var(--text-5);">不限/额度未知</span>');
                 }
                 if (s.refreshTokenDead) {
                     lines.push('<span style="color:#f87171;">⛔ refresh_token 已失效，请重新粘贴</span>'

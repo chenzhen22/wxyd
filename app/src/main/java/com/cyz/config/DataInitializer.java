@@ -671,7 +671,14 @@ public class DataInitializer implements ApplicationRunner {
             // 内置任务：福利羊毛抓取（每 10 分钟）
             seedBatchTask("dataScan", "福利羊毛抓取", "/apps/GIT/dataScan",
                     ".venv/bin/python -m datascan.main --once", "0 */10 * * * ?", 600);
-            log.info("[INIT] batch_task 表就绪（批次任务：aiAgent 每日 08:00 / dataScan 每 10 分钟）");
+            // 内置任务：金融日报生成触发（每天 08:00，经免登录令牌接口调内置智能体）
+            seedBatchTask("dayinfoAgent", "金融日报生成触发", "/tmp",
+                    "TOKEN=$(unzip -p /apps/project/wxyd/app-1.0.0.jar BOOT-INF/classes/env.properties "
+                            + "| grep '^wxyd.dayinfo.agent.trigger-token=' | cut -d= -f2-); "
+                            + "curl -sS -X POST http://127.0.0.1:8090/api/common/dayinfo/agent/trigger "
+                            + "-H \"X-Trigger-Token: $TOKEN\"",
+                    "0 0 8 * * ?", 600);
+            log.info("[INIT] batch_task 表就绪（批次任务：aiAgent 每日 08:00 / dataScan 每 10 分钟 / dayinfoAgent 每日 08:00 触发日报）");
         } catch (Exception e) {
             log.error("[INIT] batch_task 建表/播种失败（请手动执行 sql/V24__batch_task.sql）：{}", e.getMessage());
         }

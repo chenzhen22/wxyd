@@ -30,6 +30,10 @@ public class DayInfoController {
     @Autowired
     private DayInfoAgentService dayInfoAgentService;
 
+    /** 批次任务触发的固定令牌（wxyd.dayinfo.agent.trigger-token）；留空=接口禁用 */
+    @org.springframework.beans.factory.annotation.Value("${wxyd.dayinfo.agent.trigger-token:}")
+    private String agentTriggerToken;
+
     /* ==================== 推送（免登录，加密验签） ==================== */
 
     @PostMapping("common/dayinfo")
@@ -58,6 +62,35 @@ public class DayInfoController {
             result.setErrorCode("000015");
         }
         return result;
+    }
+
+    /**
+     * 批次任务/外部脚本触发生成（免登录，固定令牌）：POST /common/dayinfo/agent/trigger。
+     * 与 common/dayinfo 推送入口同模式（不实现 CommController、不在拦截清单），但鉴权用
+     * 共享密钥而非 SM2/SM4——只触发智能体，不携带数据，无需加解密。token 留空=禁用。
+     */
+    @PostMapping("common/dayinfo/agent/trigger")
+    public Result agentTrigger(@RequestHeader(value = "X-Trigger-Token", required = false) String token) {
+        Result result = Result.getInstance();
+        if (agentTriggerToken == null || agentTriggerToken.trim().isEmpty()) {
+            result.setErrorMsg("未配置触发令牌（wxyd.dayinfo.agent.trigger-token），接口禁用");
+            result.setErrorCode("000015");
+            return result;
+        }
+        if (token == null || !constantTimeEquals(agentTriggerToken.trim(), token.trim())) {
+            log.warn("[DAYINFO] 触发拒绝：令牌不匹配");
+            result.setErrorMsg("令牌不匹配");
+            result.setErrorCode("000015");
+            return result;
+        }
+        result.setBody(dayInfoAgentService.trigger(true));
+        return result;
+    }
+
+    private static boolean constantTimeEquals(String a, String b) {
+        return java.security.MessageDigest.isEqual(
+                a.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                b.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     /* ==================== 公开只读（免登录，供分享链接，路径不在 AuthInterceptor 保护清单） ==================== */

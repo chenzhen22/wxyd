@@ -1,6 +1,7 @@
 # 金融日报内置智能体（dayinfo agent）
 
-> 代码版本：V4.0 分支，2026-12-07（TASK_PROMPT 重写：报告排版对齐 WorkBuddy 客户端版四分区表格结构、
+> 代码版本：V4.0 分支，2026-12-15（新增免登录令牌触发接口 `common/dayinfo/agent/trigger`，
+> 并播种批次任务 `dayinfoAgent` 每天 08:00 触发生成；TASK_PROMPT 重写：报告排版对齐 WorkBuddy 客户端版四分区表格结构、
 > 记忆读取前置到第 1 步、记忆新增价格锚点与增量去重基线、金额严禁编造）。
 
 > 定位：把原先外置 Python（`D:\GIT\aiAgent`）的「检索 → 生成 → 加密回推」整条链路，
@@ -20,7 +21,7 @@ Java 版把这些问题一次收敛：**自包含、无外部 Key、直连直写
 ## 二、架构与数据流
 
 ```
-@Scheduled(每天08:00) / 管理员手动
+@Scheduled(每天08:00) / 管理员手动 / 批次任务 dayinfoAgent(每天08:00, 令牌接口)
         │
         ▼
 DayInfoAgentService.trigger()   ← 单线程互斥，异步执行
@@ -72,6 +73,7 @@ publish_report 工具 → DayInfoService.ingest()  ← 同进程直接 upsert da
 | `wxyd.dayinfo.agent.enable-ai-search` | `false` | 透传上游服务端联网检索 `web_search` |
 | `wxyd.dayinfo.agent.memory-file` | `data/dayinfo-agent/memory.md` | 跨次运行记忆 |
 | `wxyd.dayinfo.agent.report-dir` | `data/dayinfo-agent/reports` | 报告留档目录 |
+| `wxyd.dayinfo.agent.trigger-token` | 空 | 批次任务/外部脚本免登录触发令牌（`POST /api/common/dayinfo/agent/trigger`，请求头 `X-Trigger-Token`）；留空=接口禁用 |
 
 ### 启用步骤
 
@@ -83,6 +85,10 @@ publish_report 工具 → DayInfoService.ingest()  ← 同进程直接 upsert da
 
 - **定时**：每天 08:00（可配）。触发后立即在**自身单线程池**执行，不占用共享调度器（`pool-size=2`），避免饿死雷达/巡检任务。
 - **手动**：`POST /api/dayinfo/agent/run`（管理员）→ 返回「已启动」；随后 `GET /api/dayinfo/agent/status` 查看 `running / lastOk / lastMessage / lastReportDate / lastDurationMs`。
+- **批次任务**：内置任务 `dayinfoAgent`（cron `0 0 8 * * ?`），脚本从 jar 内 `env.properties` 读取
+  `wxyd.dayinfo.agent.trigger-token` 后 curl `POST /api/common/dayinfo/agent/trigger`（请求头 `X-Trigger-Token`，
+  token 留空=接口禁用）→ `DayInfoController.agentTrigger` → `trigger(true)`。批次任务页面可见执行状态/日志/耗时，
+  且错过触发点（如服务晚于 08:00 启动）可在页面手动重跑；播种见 `sql/V35__dayinfo_agent_trigger.sql`。
 - **互斥**：`running` 为 `AtomicBoolean`，同一时刻只允许一轮；未启用或未配 Key 会被直接拒绝并给出原因。
 - **留档**：完整版与简洁版 `.md` 落到 `report-dir`，便于复核与排错。
 

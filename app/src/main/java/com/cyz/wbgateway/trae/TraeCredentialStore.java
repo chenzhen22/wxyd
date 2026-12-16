@@ -48,11 +48,18 @@ public final class TraeCredentialStore {
         return Paths.get(System.getProperty("user.dir"), "data", "trae", "credential.json");
     }
 
-    /** 原子写凭据 payload（machineId/deviceId 缺失时首次生成并固定） */
+    /**
+     * 原子写凭据 payload（machineId/deviceId 缺失时首次生成并固定）。
+     * <p>
+     * 设备形状对齐 Trae CN 官方客户端（xdpool #278，2026-12-12 实测）：**64 hex machine_id
+     * + 15 位首位非 0 的数字 device_id**。旧形状（32 hex/32 hex）注册的账号在明文与加密两条
+     * 路径下调 llm_utils_chat 都会被 4011 拦（ABNORMAL_ACCOUNT_LIMIT）。已存的旧形状凭证
+     * **不原地改绑**——换 device_id 会让旧 token 报 1001，由用户重新粘贴凭据自然换成新形状。
+     */
     public static synchronized void save(JSONObject payload) {
         try {
-            if (isBlank(payload.getString("machineId"))) payload.put("machineId", randomHex(32));
-            if (isBlank(payload.getString("deviceId"))) payload.put("deviceId", randomHex(32));
+            if (isBlank(payload.getString("machineId"))) payload.put("machineId", randomHex(64));
+            if (isBlank(payload.getString("deviceId"))) payload.put("deviceId", randomDeviceId15());
             JSONObject doc = new JSONObject();
             doc.put("version", 1);
             doc.put("savedAtMs", System.currentTimeMillis());
@@ -145,6 +152,15 @@ public final class TraeCredentialStore {
         SecureRandom r = new SecureRandom();
         StringBuilder sb = new StringBuilder(n);
         for (int i = 0; i < n; i++) sb.append("0123456789abcdef".charAt(r.nextInt(16)));
+        return sb.toString();
+    }
+
+    /** 15 位、首位非 0 的纯数字 device_id（Trae CN 客户端注册形状，xdpool #278） */
+    static String randomDeviceId15() {
+        SecureRandom r = new SecureRandom();
+        StringBuilder sb = new StringBuilder(15);
+        sb.append((char) ('1' + r.nextInt(9)));
+        for (int i = 0; i < 14; i++) sb.append((char) ('0' + r.nextInt(10)));
         return sb.toString();
     }
 

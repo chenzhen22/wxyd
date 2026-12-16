@@ -5,8 +5,10 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-16（**TRAE 4008 排查记录入档**：客户端 vs API
-> 形态判定差异、queue_id 准入线索、回调 URL 实操，见第八节排查记录；此前 2026-12-11 **TRAE 企业额度空列表修正**：不限量套餐
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-16（**TRAE 设备形状对齐**（xdpool #278 同步）：
+> 新登录改用 64 hex machineId + 15 位首位非 0 数字 deviceId，旧形状凭证不原地改绑；同日
+> **TRAE 4008 排查记录入档**：客户端 vs API 形态判定差异、tunnel 准入结论、回调 URL 实操，
+> 见第八节排查记录；此前 2026-12-11 **TRAE 企业额度空列表修正**：不限量套餐
 > 返回空资源包列表，此前误判「额度 0/用完」，现返回 -1 显示「不限/额度未知」。此前 2026-12-08
 > **积分自动化节奏伪装**（xdpool 457f68d 同步，
 > 原 3.0.7 基线上游新增的修复，见第十四节「节奏伪装」）：固定 800ms 间隔 + 精确整点触发
@@ -378,8 +380,11 @@ JWT 直用模式没有 refresh_token（`refreshable=false`，status 里可见）
 - **refresh_token 轮换必须 merge 回写**：ExchangeToken 响应带新 refresh_token（轮换，一次有效），
   刷新后 `TraeCredentialStore.save()` 整份覆盖落盘；只覆盖 access/refresh/expires，
   uid/nickname/enterprise/machine/device 保留（丢 refresh = 下次刷新死）。
-- **machineId/deviceId 首次生成后永久复用**（32 位 hex 随机，存进凭据文件）——设备指纹
-  漂移是上游风控信号，绝不轮换（与 xdpool「machine_id 登录后绝不变」约束一致）。
+- **machineId/deviceId 首次生成后永久复用**（存进凭据文件）——设备指纹漂移是上游风控信号，
+  绝不轮换（与 xdpool「machine_id 登录后绝不变」约束一致）。**形状对齐 Trae CN 客户端**
+  （xdpool #278，2026-12-12）：新登录生成 **64 hex machineId + 15 位首位非 0 数字 deviceId**
+  （`randomDeviceId15()`）；旧形状（32hex/32hex）已存凭证**不原地改绑**（换 device_id 会让旧
+  token 报 1001），由用户重新粘贴凭据自然换成新形状——`store()` merge 语义保留旧值即此意。
 - **临期静默刷新**：access_token 剩余 <60s 时 `credential()` 内先刷新；刷新失败保留旧
   token 继续（可能还活着），HTTP 401/403 或响应无 Token 才置 `refreshTokenDead`。
 - **判死链**：`refreshTokenDead=true` 后 `open()` 直接 `session_dead`（提示重新粘贴凭据），

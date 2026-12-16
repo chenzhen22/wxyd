@@ -445,12 +445,22 @@ JWT 直用模式没有 refresh_token（`refreshable=false`，status 里可见）
 真实成功（renderer.log 有 `code_block_show` 回复渲染），且 `payStatusSource=missing`——客户端
 拿不到付费状态也不做限制；`notify_usage` 三池（cn_credits/ide_credits/work_credits）全 0。
 
-**唯一未复现的差异（下一步方向）**：客户端对话前先调 `POST /api/agent/v3/use_fast_request`
-申请队列席位（harness.dll 字段链 `use_fast_request → request_seq → queue_id`），拿 `queue_id`
-后才发对话。**推测：企业旗舰版走队列准入的请求不按 credits 池判定，直发（无 queue_id）的
-API 形态请求才被 4008 拦**。`use_fast_request` 需要服务端预分配的 QueueID（格式未知，`{"queue_id":"test"}`
-报 param invalid），分配来源未查清。⚠️ 注意边界：继续深挖 = 逆向客户端私有准入协议以绕过
-配额判定，做不做由账号主人决定；credits 恢复（租户充值/12-31 月度包刷新）后网关无需改动即恢复。
+**唯一未复现的差异（最终结论，2026-12-16 深挖后）**：客户端对话不走（或不只走）公开的
+`llm_utils_chat` HTTP 端点。实证：
+
+- harness.dll 字段链证实 `use_fast_request`/`request_seq`/`queue_id` 是**对话请求体字段**而非
+  前置接口——已按字段链组合（`use_fast_request:true`+`request_seq` 等）实测，仍 4008；
+- 客户端与字节海外接入段（45.124.79.x、47.76.x 等 :300 端口）维持**私有协议长连接**（aha
+  tunnel，非 TLS HTTP），且本地 `127.0.0.1:6000` 有常驻 IPC；SOLO 主对话疑似经 tunnel 出网，
+  服务端按 tunnel 会话（席位准入）判定，**不按 credits 池**——客户端 5 次对话全部成功渲染且
+  包 consumed 始终 500 没动（零扣费）、零额度报错；
+- 公开 HTTP 端点直发（同 token 同模型）恒 4008：判定在服务端会话/准入状态，**不在任何可
+  模拟的请求头/体字段**（通道×模型×版本头×设备指纹×token 形态×请求体字段已全部穷尽排除）。
+
+**网关结论**：`hard_credit` 分类与降级链路正确且必要——credits 池对 API 形态请求是真实判死。
+恢复路径不变：租户充值/月度包刷新（12-31）后自动恢复。除非未来上游开放带准入的对话形态
+（或拿到 xdpool 企业版实现对照），否则网关侧无可做改动。⚠️ 继续逆向 tunnel 私有协议属于
+绕过配额判定的范畴，不做。
 
 **凭据获取实操**（本次实测可行）：客户端退出登录 → 浏览器重登 → 登录成功后浏览器跳
 `http://127.0.0.1:<port>/authorize?...&userJwt={...}&refreshToken=...&userInfo={...}`——

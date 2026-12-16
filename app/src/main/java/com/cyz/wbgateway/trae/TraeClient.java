@@ -53,6 +53,8 @@ public class TraeClient {
     private static final String EXCHANGE_PATH = "/cloudide/api/v3/trae/oauth/ExchangeToken";
     private static final String USER_INFO_PATH = "/cloudide/api/v3/trae/GetUserInfo";
     private static final String ENT_USAGE_PATH = "/trae/api/v2/pay/ide_user_ent_usage";
+    private static final String CHECKIN_STATUS_PATH = "/trae/api/v2/ug/checkin_credits/status";
+    private static final String CHECKIN_CLAIM_PATH = "/trae/api/v2/ug/checkin_credits/claim";
 
     @Value("${wxyd.trae.enabled:true}")
     private boolean enabled;
@@ -446,6 +448,16 @@ public class TraeClient {
         if (!lastRefreshError.isEmpty()) out.put("refreshError", lastRefreshError);
         long[] u = usage();
         out.put("credits", u[0]);
+        try {
+            CheckinStatus cs = checkinStatus();
+            Map<String, Object> ck = new LinkedHashMap<>();
+            ck.put("enabled", cs.enabled);
+            ck.put("checkedIn", cs.checkedIn);
+            ck.put("dailyCredit", cs.dailyCredit);
+            out.put("checkin", ck);
+        } catch (Exception e) {
+            out.put("checkin", java.util.Collections.singletonMap("message", TraeCredentialStore.brief(e.getMessage())));
+        }
         return out;
     }
 
@@ -580,5 +592,111 @@ public class TraeClient {
 
     static boolean isBlank(String s) {
         return s == null || s.trim().isEmpty();
+    }
+
+    /* ==================== 每日签到领 credits ==================== */
+
+    /** sha256("salt:uid" + counter BE4) 流式字节流（xdpool seededStream 复刻） */
+    private static byte[] seededStream(String uid, String salt, int nbytes) {
+        byte[] prefix = (salt + ":" + uid).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(nbytes);
+        int counter = 0;
+        while (out.size() < nbytes) {
+            java.security.MessageDigest h;
+            try {
+                h = java.security.MessageDigest.getInstance("SHA-256");
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+            h.update(prefix);
+            h.update(new byte[]{(byte) (counter >>> 24), (byte) (counter >>> 16), (byte) (counter >>> 8), (byte) counter});
+            byte[] d = h.digest();
+            out.write(d, 0, Math.min(d.length, nbytes - out.size()));
+            counter++;
+        }
+        return out.toByteArray();
+    }
+
+    /** X-Market-User-Id：流式 16B 派生 + uuid v4 位标记（xdpool deriveMarketUserId 复刻） */
+    private static String deriveMarketUserId(String uid) {
+        byte[] bs = seededStream(uid, "market", 16);
+        bs[6] = (byte) ((bs[6] & 0x0f) | 0x40);
+        bs[8] = (byte) ((bs[8] & 0x3f) | 0x80);
+        StringBuilder hex = new StringBuilder(32);
+        for (byte b : bs) hex.append(String.format("%02x", b));
+        return hex.substring(0, 8) + "-" + hex.substring(8, 12) + "-" + hex.substring(12, 16)
+                + "-" + hex.substring(16, 20) + "-" + hex.substring(20, 32);
+    }
+
+    /** Vscode-Sessionid：32B 流式派生 64 hex（xdpool deriveSessionId 复刻） */
+    private static String deriveSessionId(String uid) {
+        byte[] bs = seededStream(uid, "sess", 32);
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : bs) hex.append(String.format("%02x", b));
+        return hex.toString();
+    }
+
+    /** 签到头表（照 xdpool traeCheckinHeaders：市场/追踪头齐备，缺头时 claim 报 9004） */
+    static Map<String, String> checkinHeaders(TraeCredentialStore.Credential c) {
+        String uid = c.uid == null ? "" : c.uid;
+        Map<String, String> h = new java.util.LinkedHashMap<>();
+        h.put("Accept", "*/*");
+        h.put("Accept-Language", "zh-CN");
+        h.put("User-Agent", "VSCode 1.107.1 (TRAE SOLO CN)");
+        h.put("Authorization", "Cloud-IDE-JWT " + c.accessToken);
+        h.put("X-Market-Client-Id", "VSCode 1.107.1");
+        h.put("X-Market-User-Id", deriveMarketUserId(uid));
+        h.put("X-User-Region", "CN");
+        h.put("X-Device-Id", c.deviceId);
+        h.put("X-Lgw-Req-Sdk-Type", "3");
+        h.put("Package-Type", "stable_cn");
+        h.put("X-Lscbd-Aid", "787976");
+        h.put("X-Lscbd-Platform", "windows");
+        h.put("App-Version", IDE_VERSION);
+        h.put("X-Tt-Trace-Id", "00-" + java.util.UUID.randomUUID().toString().replace("-", "") + "-01");
+        h.put("Vscode-Sessionid", deriveSessionId(uid));
+        h.put("X-Request-Id", java.util.UUID.randomUUID().toString());
+        h.put("Sec-Fetch-Dest", "empty");
+        h.put("Sec-Fetch-Mode", "no-cors");
+        h.put("Sec-Fetch-Site", "none");
+        return h;
+    }
+
+    public static class CheckinStatus {
+        public boolean enabled;
+        public boolean checkedIn;
+        public long dailyCredit;
+        public long extraCredits;
+    }
+
+    /** 查签到状态（enable/checked_in/daily credits）；HTTP 异常抛出由调用方兜 */
+    public synchronized CheckinStatus checkinStatus() {
+        TraeCredentialStore.Credential c = credential();
+        JSONObject resp = postJson(UG_HOST + CHECKIN_STATUS_PATH, new JSONObject(), checkinHeaders(c));
+        CheckinStatus s = new CheckinStatus();
+        s.enabled = Boolean.TRUE.equals(resp.getBoolean("enable"));
+        s.checkedIn = Boolean.TRUE.equals(resp.getBoolean("checked_in"));
+        s.dailyCredit = resp.getLongValue("credits");
+        s.extraCredits = resp.getLongValue("extra_credits");
+        return s;
+    }
+
+    /** 领取当日签到奖励；返回 {ok, code, message}，网络/HTTP 失败归 ok=false 不抛 */
+    public synchronized Map<String, Object> checkinClaim() {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("ok", false);
+        try {
+            TraeCredentialStore.Credential c = credential();
+            JSONObject resp = postJson(UG_HOST + CHECKIN_CLAIM_PATH, new JSONObject(), checkinHeaders(c));
+            int code = resp.getIntValue("code");
+            out.put("code", code);
+            out.put("message", resp.getString("message"));
+            out.put("ok", code == 0);
+        } catch (IllegalStateException e) {
+            out.put("message", e.getMessage());
+        } catch (Exception e) {
+            out.put("message", TraeCredentialStore.brief(e.getMessage()));
+        }
+        return out;
     }
 }

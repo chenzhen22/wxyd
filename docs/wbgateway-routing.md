@@ -5,10 +5,12 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-16（**TRAE 设备形状对齐**（xdpool #278 同步）：
-> 新登录改用 64 hex machineId + 15 位首位非 0 数字 deviceId，旧形状凭证不原地改绑；同日
-> **TRAE 4008 排查记录入档**：客户端 vs API 形态判定差异、tunnel 准入结论、回调 URL 实操，
-> 见第八节排查记录；此前 2026-12-11 **TRAE 企业额度空列表修正**：不限量套餐
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-16（**TRAE 每日自动签到**：TraeCheckinJob
+> 9/19 点档 + TraeClient checkin status/claim + xdpool 派生头复刻，企业账号每日 +50 credits
+> 续命 4008 判死；同日**设备形状对齐**（xdpool #278 同步）：新登录 64 hex machineId +
+> 15 位首位非 0 数字 deviceId，旧形状凭证不原地改绑；同日**TRAE 4008 排查记录入档**：
+> 客户端 vs API 形态判定差异、tunnel 准入结论、回调 URL 实操、扩展桥方案终止，见第八节；
+> 此前 2026-12-11 **TRAE 企业额度空列表修正**：不限量套餐
 > 返回空资源包列表，此前误判「额度 0/用完」，现返回 -1 显示「不限/额度未知」。此前 2026-12-08
 > **积分自动化节奏伪装**（xdpool 457f68d 同步，
 > 原 3.0.7 基线上游新增的修复，见第十四节「节奏伪装」）：固定 800ms 间隔 + 精确整点触发
@@ -87,6 +89,7 @@ ProviderRegistry  resolve() / candidates()
 | `trae/TraeSseReader.java` | TRAE SOLO SSE 解析（event/data 空行分发）+ HTTP/事件错误分类 |
 | `trae/TraeCredentialStore.java` | TRAE 凭据落盘（data/trae/credential.json，原子写；machineId/deviceId 首次生成永久复用） |
 | `trae/TraeAdminController.java` | TRAE 管理端点（粘贴凭据/状态/刷新目录，仅管理员） |
+| `trae/TraeCheckinJob.java` | 每日自动签到（9/19 点档，cron 分钟 17 = slotMinuteOffset 派生；企业账号每日 +50 credits，claim 后 4008 解除） |
 | `WbUpstreamException.java` | 上游失败分类（kind）与对外 HTTP 映射 |
 | `WbAnthropicSseWriter` / `WbOpenAiSseWriter` | 双协议流式输出 |
 | `WbUpstreamSseReader.java` | WorkBuddy SSE 解包 |
@@ -416,7 +419,7 @@ JWT 直用模式没有 refresh_token（`refreshable=false`，status 里可见）
   `session_dead`；404 → `not_found`；5xx → `server`；其它 4xx → `client`。
 - **prefetch 首帧**：open 阶段读第一个事件，error 事件（套餐限额/配额/限流）在网关还没写
   响应头时就转成对应 kind，可换模型/换 provider；已出字后只能中断（与 Qoder 同语义）。
-- **配置开关**：`wxyd.trae.enabled`（默认 true）。
+- **配置开关**：`wxyd.trae.enabled`（默认 true）；`wxyd.trae.checkin-enabled`（每日自动签到，默认 true，false 停用 TraeCheckinJob 调度）。
 
 ### 管理端点（`TraeAdminController`，仅管理员）
 

@@ -5,7 +5,8 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-11（**TRAE 企业额度空列表修正**：不限量套餐
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-16（**TRAE 4008 排查记录入档**：客户端 vs API
+> 形态判定差异、queue_id 准入线索、回调 URL 实操，见第八节排查记录；此前 2026-12-11 **TRAE 企业额度空列表修正**：不限量套餐
 > 返回空资源包列表，此前误判「额度 0/用完」，现返回 -1 显示「不限/额度未知」。此前 2026-12-08
 > **积分自动化节奏伪装**（xdpool 457f68d 同步，
 > 原 3.0.7 基线上游新增的修复，见第十四节「节奏伪装」）：固定 800ms 间隔 + 精确整点触发
@@ -422,6 +423,39 @@ JWT 直用模式没有 refresh_token（`refreshable=false`，status 里可见）
 
 前端：PC「API 管理 → 积分自动化」第三个 tab「TRAE 企业版」；H5「模型管理」同 tab。
 **refresh_token 只经请求体进来，任何日志不落 token 值**（全局约束）。
+
+### 4008 额度判定排查记录（2026-12-15/16，重要）
+
+企业租户 439036672（旗舰版，ProductType 231，席位 380/400）credits 全部用尽后，网关持续
+`4008 exceeded the quota` → `hard_credit`。但**同一账号在 TRAE 客户端里对话正常**，做了一轮
+穷尽式对照排查，结论如下：
+
+**已排除的变量**（每个都单独实测过，全部仍 4008）：
+
+| 变量 | 实测 |
+|------|------|
+| 通道 `function` | `solo_agent` / `solo_work_lite` / `chat_v3` / `builder_v3` / `solo_coder` 全试 |
+| 模型 | `glm-5.3-flash` / `glm-5.3-flashx` / `glm-5.4` / `Doubao-Seed-2.1-pro` / `Doubao_1_6` / `DeepSeek-V4-Pro-Official` / `kimi-k2.8-preview` / `minimax-m3` 全 4008（旧 token 时 glm-5.4/kimi-k3.1-pro 报过 `1005{plan:5}`，判定会随服务端状态波动） |
+| 版本头 | 客户端真实 3.4.28 / IDE 1.107.1 / X-App-Version-Code=34028（文档旧值 20260811 已过时） |
+| 设备指纹 | 抠客户端真实 machineId/devDeviceId 顶替仍 4008 |
+| token 形态 | **IDE 回调原生 JWT（source=refresh_token，与客户端此刻持有的同一份）也 4008**——"原生放行、换发拒"假设被证伪 |
+| 额度口径 | `ide_user_ent_usage` 三种 req_source 同读数：`free_utc202612` 500/500 + `monthly_bonus_202612` 500/500，全尽 |
+
+**客户端侧事实**（日志抓证）：对话经 `chatFunction=solo_agent` + `DeepSeek-V4-Pro-Official`
+真实成功（renderer.log 有 `code_block_show` 回复渲染），且 `payStatusSource=missing`——客户端
+拿不到付费状态也不做限制；`notify_usage` 三池（cn_credits/ide_credits/work_credits）全 0。
+
+**唯一未复现的差异（下一步方向）**：客户端对话前先调 `POST /api/agent/v3/use_fast_request`
+申请队列席位（harness.dll 字段链 `use_fast_request → request_seq → queue_id`），拿 `queue_id`
+后才发对话。**推测：企业旗舰版走队列准入的请求不按 credits 池判定，直发（无 queue_id）的
+API 形态请求才被 4008 拦**。`use_fast_request` 需要服务端预分配的 QueueID（格式未知，`{"queue_id":"test"}`
+报 param invalid），分配来源未查清。⚠️ 注意边界：继续深挖 = 逆向客户端私有准入协议以绕过
+配额判定，做不做由账号主人决定；credits 恢复（租户充值/12-31 月度包刷新）后网关无需改动即恢复。
+
+**凭据获取实操**（本次实测可行）：客户端退出登录 → 浏览器重登 → 登录成功后浏览器跳
+`http://127.0.0.1:<port>/authorize?...&userJwt={...}&refreshToken=...&userInfo={...}`——
+地址栏整段复制即为「回调整段 URL」形态，粘管理页即可（userJwt.Token 直用 14 天 + RefreshToken 自续）。
+排查时换凭据须防 RT 轮换断链：任何一次手动 Exchange 都作废旧 RT，必须立即回写新 RT。
 
 ### 落地取舍（记录）
 

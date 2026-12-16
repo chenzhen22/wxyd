@@ -1,0 +1,17 @@
+{
+  "name": "trae-lm-probe",
+  "displayName": "TRAE LM Probe",
+  "publisher": "wxyd",
+  "version": "0.0.1",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./probe.js",
+  "contributes": {
+    "commands": [
+      { "command": "traeProbe.list", "title": "TRAE Probe: List Language Models" },
+      { "command": "traeProbe.chat", "title": "TRAE Probe: Test Chat Request" }
+    ]
+  }
+}

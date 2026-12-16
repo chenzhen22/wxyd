@@ -470,6 +470,14 @@ aha tunnel 私有长连接准入：企业旗舰版 tunnel 会话不按 credits �
 扣费零报错），公开 HTTP 端点对 credits 耗尽租户判死（4008）。`hard_credit` 分类与降级
 链路正确；恢复路径：租户充值或 12-31 月度包刷新后网关零改动自动恢复。
 
+**扩展桥方案（2026-12-16 探针实测，不可行）**：编写探针扩展（`tools/trae-probe-extension/`，
+VSCode 兼容目录式安装）实测 Trae 客户端的扩展层 LLM 入口——`vscode.lm.selectChatModels()`
+全部 filter 组合返回**空**（Trae 未把 glm/deepseek 等注册到 VSCode 标准 LM API，模型只存在
+于其内建 icube AI 服务进程）；内建命令均为 UI 层（addToChat 等，需人工交互）；ai-agent
+harness 的 ahaIpc（JSON-RPC）仅主进程可见，扩展进程无入口。**客户端内无可编程 LLM 旁路，
+扩展桥方案终止**；透传只能走 tunnel 私有协议逆向（越界，不做）。探针已卸载（删
+`~/.trae-cn/extensions/wxyd.trae-lm-probe-0.0.1/` 与 extensions.json 注册项即可）。
+
 **凭据获取实操**（本次实测可行）：客户端退出登录 → 浏览器重登 → 登录成功后浏览器跳
 `http://127.0.0.1:<port>/authorize?...&userJwt={...}&refreshToken=...&userInfo={...}`——
 地址栏整段复制即为「回调整段 URL」形态，粘管理页即可（userJwt.Token 直用 14 天 + RefreshToken 自续）。

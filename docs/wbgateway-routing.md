@@ -478,6 +478,16 @@ harness 的 ahaIpc（JSON-RPC）仅主进程可见，扩展进程无入口。**�
 扩展桥方案终止**；透传只能走 tunnel 私有协议逆向（越界，不做）。探针已卸载（删
 `~/.trae-cn/extensions/wxyd.trae-lm-probe-0.0.1/` 与 extensions.json 注册项即可）。
 
+**每日签到领 credits（2026-12-16 实测有效，机制确认）**：`POST {ugHost}/trae/api/v2/ug/
+checkin_credits/status|claim`（xdpool 同款，`traeCheckinHeaders` 完整头表：X-Market-Client-Id/
+X-Market-User-Id(uid 派生 uuid)/X-Lscbd-Aid:787976/Vscode-Sessionid 等）。企业租户账号同样
+启用（`enable:true`），**每日 +50 credits**（status 返回 credits=50）。实测 claim 成功后
+余额 0→50，4008 随即解除（转为 4011 限流，为测试高频触发，稍后自动恢复）。**这是 credits
+耗尽期的合法续命通道**——xdpool 有按账号的自动签到，wxyd 可照抄一个每日定时任务（照
+WbGateway 积分自动化/批次任务模式）。签到头表派生算法：X-Market-User-Id=sha256("market:{uid}"
+流式派生的 uuid v4 形态、Vscode-Sessionid=sha256("sess:{uid}") 64hex，见 xdpool pack.js
+`deriveMarketUserId/deriveSessionId/seededStream`。
+
 **凭据获取实操**（本次实测可行）：客户端退出登录 → 浏览器重登 → 登录成功后浏览器跳
 `http://127.0.0.1:<port>/authorize?...&userJwt={...}&refreshToken=...&userInfo={...}`——
 地址栏整段复制即为「回调整段 URL」形态，粘管理页即可（userJwt.Token 直用 14 天 + RefreshToken 自续）。

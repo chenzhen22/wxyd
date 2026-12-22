@@ -26,3 +26,5 @@ app/src/main/resources/env.properties
 .codebuddy/
 CLAUDE.md
 CODEBUDDY.md
+# Trae HTML 分享插件工具生成物
+.trae-html-share-packages/

@@ -62,6 +62,7 @@
 
     var STORE_PREFIX = 'wxyd-chatbot-';       // + userId（null 也作字面量 'null'）
     var POS_KEY = 'wxyd-chatbot-pos';
+    var PANEL_POS_KEY = 'wxyd-chatbot-panel-pos'; // 聊天面板手动拖动后的位置
     var TITLE_MAX = 12;                        // 首轮提问取前 N 字做标题
     var SEND_CONTEXT = 30;                     // 每次请求携带的最近消息条数
     var STORE_LIMIT = 4 * 1024 * 1024;         // localStorage 容量防御（>4MB 丢最旧对话）
@@ -184,7 +185,7 @@
         '#cbPanel.cb-full .cb-msg{max-width:76%;}' +
         '.cb-fullbtn{flex:0 0 auto;width:28px;height:28px;border:none;border-radius:8px;background:transparent;' +
         'color:var(--text-3);font-size:14px;cursor:pointer;}' +
-        '.cb-head{cursor:default;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}' +
+        '.cb-head{cursor:move;touch-action:none;-webkit-tap-highlight-color:transparent;}' +
         '@media (hover:none) and (pointer:coarse){#cbPanel{width:min(92vw,360px);height:min(70vh,520px);}}' +
         '@media (max-width:360px){.cb-drawer{width:88px;}}' +
         '.cb-bill{display:flex;flex-direction:column;gap:6px;}' +
@@ -593,6 +594,68 @@
         $(document).on('mouseup.chatbot', function (e) { up(e.clientX, e.clientY, true); });
     }
 
+    /** 聊天面板拖动：按住 .cb-head（按钮除外）整体移动面板，松手后记住位置。
+     *  全屏态（.cb-full 由 CSS inset 定位）不参与拖动。 */
+    function bindPanelDrag() {
+        var $head = $('.cb-head');
+        if (!$head.length) return;
+        var startX, startY, startLeft, startTop, moved, dragging;
+        var lastTouchEnd = 0;
+        function begin(x, y) {
+            var $p = $('#cbPanel');
+            if ($p.hasClass('cb-full')) return; // 全屏态不可拖
+            startX = x; startY = y;
+            startLeft = parseFloat($p.css('left')) || 0;
+            startTop = parseFloat($p.css('top')) || 0;
+            moved = false; dragging = false;
+        }
+        function move(x, y, e) {
+            if (startX == null) return;
+            var dx = x - startX, dy = y - startY;
+            if (!dragging && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) dragging = true;
+            if (dragging) {
+                moved = true;
+                if (e && e.cancelable) e.preventDefault();
+                var $p = $('#cbPanel');
+                var pw = $p.outerWidth(), ph = $p.outerHeight();
+                var left = Math.max(0, Math.min(startLeft + dx, window.innerWidth - pw));
+                var top = Math.max(0, Math.min(startTop + dy, window.innerHeight - ph));
+                $p.css({ left: left + 'px', top: top + 'px' });
+            }
+        }
+        function end(x, y, isMouse) {
+            if (isMouse && Date.now() - lastTouchEnd < 500) return;
+            if (startX == null) return;
+            startX = null;
+            if (moved) {
+                try {
+                    var $p = $('#cbPanel');
+                    localStorage.setItem(PANEL_POS_KEY, JSON.stringify({
+                        left: parseFloat($p.css('left')) || 0,
+                        top: parseFloat($p.css('top')) || 0
+                    }));
+                } catch (e) { }
+            }
+        }
+        $head[0].addEventListener('touchstart', function (e) {
+            var t = e.touches[0]; begin(t.clientX, t.clientY);
+        }, { passive: true });
+        $head[0].addEventListener('touchmove', function (e) {
+            var t = e.touches[0]; move(t.clientX, t.clientY, e);
+        }, { passive: false });
+        $head[0].addEventListener('touchend', function (e) {
+            lastTouchEnd = Date.now();
+            var t = e.changedTouches[0]; end(t.clientX, t.clientY, false);
+        });
+        $head.on('mousedown', function (e) {
+            if ($(e.target).closest('button').length) return; // ✕/⛶ 按钮不触发拖动
+            begin(e.clientX, e.clientY);
+            e.preventDefault();
+        });
+        $(document).on('mousemove.chatbot-panel', function (e) { move(e.clientX, e.clientY, null); });
+        $(document).on('mouseup.chatbot-panel', function (e) { end(e.clientX, e.clientY, true); });
+    }
+
     /* ---------- 面板开合 ---------- */
 
     /** 面板定位在悬浮球上方且不出屏（球是 fixed，读 left/top 而非 offset()）。
@@ -608,12 +671,30 @@
         $p.css({ left: left + 'px', top: top + 'px' });
     }
 
+    /** 应用上次手动拖动保存的面板位置（越界夹回可视区）；无有效保存返回 false。 */
+    function applySavedPanelPos() {
+        var saved = null;
+        try { saved = JSON.parse(localStorage.getItem(PANEL_POS_KEY) || 'null'); } catch (e) { }
+        if (!saved || typeof saved.left !== 'number' || typeof saved.top !== 'number') return false;
+        var $p = $('#cbPanel');
+        var pw = $p.outerWidth() || 360, ph = $p.outerHeight() || 520;
+        var left = Math.max(0, Math.min(saved.left, window.innerWidth - pw));
+        var top = Math.max(0, Math.min(saved.top, window.innerHeight - ph));
+        $p.css({ left: left + 'px', top: top + 'px' });
+        return true;
+    }
+
+    /** 定位面板：优先恢复到上次手动拖动的位置，否则贴球旁。 */
+    function placePanel() {
+        if (!applySavedPanelPos()) positionPanelNearBall();
+    }
+
     function openPanel() {
         panelOpen = true;
         var $p = $('#cbPanel');
         $p.addClass('open');
         // 全屏态：inset 由 .cb-full!important 覆盖，跳过球旁定位
-        if (!$p.hasClass('cb-full')) positionPanelNearBall();
+        if (!$p.hasClass('cb-full')) placePanel();
         $('#cbInput').focus();
         if (_userId !== undefined) {
             // userId 已就绪：原同步加载路径
@@ -676,6 +757,7 @@
         $('#cbBall').css({ left: p.x + 'px', top: p.y + 'px' });
 
         bindDrag();
+        bindPanelDrag();
 
         // 全屏切换：⛶ 按钮或 300ms 内双击标题栏（自实现，移动端 dblclick 不可靠）；
         // ✕/⛶ stopPropagation，点按钮不参与双击判定
@@ -684,9 +766,9 @@
             var full = $('#cbPanel').toggleClass('cb-full').hasClass('cb-full');
             $('#cbFull').text(full ? '⤡' : '⛶').attr('title', full ? '退出全屏' : '全屏');
             if (!full) {
-                // 退出全屏：.cb-full 已移除、面板回到 fixed 流，必须重跑球旁定位
+                // 退出全屏：.cb-full 已移除、面板回到 fixed 流，必须重跑定位
                 // （不能清空内联 left/top——基础样式无兜底，面板会落到视口外）
-                positionPanelNearBall();
+                placePanel();
                 lastHeadClick = 0; // 防跨状态残留：退出全屏后立即的双击重新起算
             }
             // 进入全屏不清内联：.cb-full 的 !important 已覆盖，保留原值便于退出恢复

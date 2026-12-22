@@ -6,6 +6,8 @@ import com.alibaba.fastjson2.JSONObject;
 import com.cyz.bohe.model.BoheBill;
 import com.cyz.bohe.service.BoheService;
 import com.cyz.dayinfo.agent.DayInfoAgentTools;
+import com.cyz.pojo.DayInfo;
+import com.cyz.service.DayInfoService;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -77,6 +79,10 @@ public class ChatBotService {
     @Resource
     private BoheService boheService;
 
+    /** 金融日报服务（对话中调取今日/最新金融日报） */
+    @Resource
+    private DayInfoService dayInfoService;
+
     @Value("${server.port:8090}")
     private int serverPort;
 
@@ -145,6 +151,14 @@ public class ChatBotService {
             + "\"keyword\":{\"type\":\"string\",\"description\":\"要取消的账单关键词，如：买衣服/午餐/打车\"}"
             + "},\"required\":[\"keyword\"]}}}]";
 
+    /** 金融日报调取工具（OpenAI function 形态）：无参，返回最新一期金融日报全文。 */
+    private static final String REPORT_TOOL_JSON = "["
+            + "{\"type\":\"function\",\"function\":{"
+            + "\"name\":\"get_finance_report\","
+            + "\"description\":\"获取最新一期金融日报（finance）全文。"
+            + "当用户询问「金融日报」「今日金融日报」「日报」或想看当天/最近的金融日报内容时调用。\","
+            + "\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[]}}}]";
+
     private OkHttpClient client;
 
     /** 记账草稿（模型识别出的待确认账单，金额已转整数分）。
@@ -198,9 +212,10 @@ public class ChatBotService {
         JSONArray dialog = new JSONArray();
         dialog.add(systemMessage());
         dialog.addAll(normalize(messages));
-        // 工具 = 记账识别（始终）+ 可选联网搜索
+        // 工具 = 记账识别（始终）+ 金融日报调取（始终）+ 可选联网搜索
         JSONArray tools = new JSONArray();
         tools.addAll(JSON.parseArray(BILL_TOOL_JSON));
+        tools.addAll(JSON.parseArray(REPORT_TOOL_JSON));
         if (webSearchEnabled) {
             tools.addAll(JSON.parseArray(SEARCH_TOOL_JSON));
         }
@@ -266,6 +281,9 @@ public class ChatBotService {
         sb.append("\n取消记账：当用户消息表达取消/删除/撤销一笔已记的账（如「取消买衣服记账」「删掉午餐那笔」），")
                 .append("调用 cancel_bohe_bill 工具提取要取消的账单关键词，然后简短复述将取消的账单，")
                 .append("告知用户界面已弹出取消确认卡片、点确认才真正删除；未确认前不要声称已删除。");
+        sb.append("\n金融日报：当用户询问「金融日报」「今日金融日报」「日报」等，调用 get_finance_report 工具获取最新一期，")
+                .append("然后把日报内容（含标题、日期、各版块要点）完整、如实地展示给用户，")
+                .append("不要遗漏重点或自行编造数据；若工具返回暂无日报，如实告知并说明可让管理员生成。");
         if (webSearchEnabled) {
             sb.append("\n你可以调用工具联网：search_web 搜索（返回标题+链接）、fetch_page 打开网页读正文。")
                     .append("遇到实时信息（天气、新闻、价格、赛事等）先搜索；")
@@ -348,9 +366,9 @@ public class ChatBotService {
         } catch (Exception e) {
             args = new JSONObject();
         }
-        // 名字折叠兜底：按参数键推断是哪个工具（四个工具参数键不重叠）
+        // 名字折叠兜底：按参数键推断是哪个工具（工具参数键不重叠）
         if (!"search_web".equals(name) && !"fetch_page".equals(name) && !"detect_bohe_bill".equals(name)
-                && !"cancel_bohe_bill".equals(name)) {
+                && !"cancel_bohe_bill".equals(name) && !"get_finance_report".equals(name)) {
             if (args.getString("query") != null) {
                 log.info("[CHATBOT] conv={} 工具名折叠 name={} -> search_web", conversationId, name);
                 name = "search_web";
@@ -451,12 +469,33 @@ public class ChatBotService {
                 bad.put("error", "取消记账缺少关键词");
                 content = bad.toJSONString();
             }
+        } else if ("get_finance_report".equals(name)) {
+            DayInfo report = dayInfoService.latest("finance");
+            if (report == null) {
+                log.info("[CHATBOT] tool=get_finance_report conv={} 暂无日报", conversationId);
+                JSONObject bad = new JSONObject();
+                bad.put("ok", false);
+                bad.put("error", "暂无金融日报");
+                bad.put("hint", "请如实告知用户当前还没有金融日报，可联系管理员在「金融日报」模块生成。");
+                content = bad.toJSONString();
+            } else {
+                JSONObject ok = new JSONObject();
+                ok.put("ok", true);
+                ok.put("date", report.getInfoDate());
+                ok.put("title", report.getTitle());
+                ok.put("content", truncate(report.getContent(), TOOL_RESULT_MAX_LEN));
+                ok.put("hint", "请将 content 里的日报全文完整、如实地展示给用户（可适当排版，但不要遗漏重点或编造数据）。");
+                log.info("[CHATBOT] tool=get_finance_report conv={} date={} len={}",
+                        conversationId, report.getInfoDate(),
+                        report.getContent() == null ? 0 : report.getContent().length());
+                content = ok.toJSONString();
+            }
         } else {
             log.info("[CHATBOT] tool={} conv={} 不可用或参数缺失，如实回报", name, conversationId);
             JSONObject err = new JSONObject();
             err.put("ok", false);
             err.put("error", "工具 " + name + " 不可用");
-            err.put("hint", "可用工具：search_web（需 query）、fetch_page（需 url）、detect_bohe_bill（需 amount/category）、cancel_bohe_bill（需 keyword）");
+            err.put("hint", "可用工具：search_web（需 query）、fetch_page（需 url）、detect_bohe_bill（需 amount/category）、cancel_bohe_bill（需 keyword）、get_finance_report（无参）");
             content = err.toJSONString();
         }
         JSONObject toolMsg = new JSONObject();

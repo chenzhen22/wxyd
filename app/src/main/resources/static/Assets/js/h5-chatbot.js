@@ -41,6 +41,25 @@
         '</g>' +
         '</svg>';
 
+    /* 薄荷账分类（8 类，与 h5-bohe.js / Android 对齐；组件自包含，PC 无 h5-bohe.js 也能用） */
+    var BOHE_CATS = {
+        food: { label: '餐饮', icon: '🍜' },
+        transport: { label: '交通', icon: '🚌' },
+        shop: { label: '购物', icon: '🛍️' },
+        house: { label: '居住', icon: '🏠' },
+        fun: { label: '娱乐', icon: '🎮' },
+        medical: { label: '医疗', icon: '💊' },
+        study: { label: '教育', icon: '📚' },
+        other: { label: '其他', icon: '📦' }
+    };
+    function boheCat(key) { return BOHE_CATS[key] || BOHE_CATS.other; }
+    function boheYuan(fen) { return (Math.round(Number(fen || 0)) / 100).toFixed(2); }
+    function todayStr() {
+        var d = new Date();
+        function p(i) { return String(i).padStart(2, '0'); }
+        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    }
+
     var STORE_PREFIX = 'wxyd-chatbot-';       // + userId（null 也作字面量 'null'）
     var POS_KEY = 'wxyd-chatbot-pos';
     var TITLE_MAX = 12;                        // 首轮提问取前 N 字做标题
@@ -167,7 +186,20 @@
         'color:var(--text-3);font-size:14px;cursor:pointer;}' +
         '.cb-head{cursor:default;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}' +
         '@media (hover:none) and (pointer:coarse){#cbPanel{width:min(92vw,360px);height:min(70vh,520px);}}' +
-        '@media (max-width:360px){.cb-drawer{width:88px;}}';
+        '@media (max-width:360px){.cb-drawer{width:88px;}}' +
+        '.cb-bill{display:flex;flex-direction:column;gap:6px;}' +
+        '.cb-bill-title{font-size:12px;font-weight:600;color:var(--text-4);}' +
+        '.cb-bill-row{display:flex;align-items:center;justify-content:space-between;gap:8px;}' +
+        '.cb-bill-cat{font-size:14px;color:var(--text-1);}' +
+        '.cb-bill-amt{font-size:16px;font-weight:700;color:var(--accent,#3D7FFF);}' +
+        '.cb-bill-note{font-size:12px;color:var(--text-5);}' +
+        '.cb-bill-actions{display:flex;gap:8px;margin-top:2px;}' +
+        '.cb-bill-btn{flex:1 1 auto;border:none;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;}' +
+        '.cb-bill-cancel{background:var(--glass-1);color:var(--text-3);}' +
+        '.cb-bill-ok{background:#3D7FFF;color:#fff;}' +
+        '.cb-bill-del{background:#f5576c;color:#fff;}' +
+        '.cb-bill-done{font-size:13px;color:var(--accent,#3eb575);padding:2px 0;}' +
+        '.cb-bill-done.cb-bill-canceled{color:var(--text-5);}';
 
     /* ---------- localStorage ---------- */
 
@@ -257,12 +289,143 @@
             return;
         }
         var html = '';
-        msgs.forEach(function (m) {
+        msgs.forEach(function (m, idx) {
             if (!m || (m.role !== 'user' && m.role !== 'assistant')) return; // 损坏元素跳过
-            html += '<div class="cb-msg ' + esc(m.role) + '">' + esc(m.content == null ? '' : m.content) + '</div>';
+            if (m.role === 'assistant' && m.bill) {
+                html += billBubbleHtml(m, idx);
+            } else {
+                html += '<div class="cb-msg ' + esc(m.role) + '">' + esc(m.content == null ? '' : m.content) + '</div>';
+            }
         });
         $('#cbMsgs').html(html || '<div class="cb-empty"><div class="cb-empty-ico">' + ICON_SVG + '</div>我是小泽，问我任何问题～</div>');
         scrollBottom();
+    }
+
+    /** 记账确认/取消记账卡片（assistant 气泡内）：pending/saving 显示操作按钮，
+     *  saved/deleted/cancelled 显示终态。
+     *  data-bill-* 存消息在 conv.messages 中的下标，点击时按当前下标定位（重渲不改变结构顺序）。 */
+    function billBubbleHtml(m, idx) {
+        var b = m.bill || {};
+        var cat = boheCat(b.category);
+        var amt = boheYuan(b.amount);
+        var status = m.billStatus;
+        if (b.action === 'cancel') {
+            return cancelBillBubbleHtml(b, cat, amt, status, idx);
+        }
+        var body;
+        if (status === 'saved') {
+            body = '<div class="cb-bill-done">✓ 已记账 · ' + cat.icon + ' ' + esc(cat.label) + ' ¥' + amt + '</div>';
+        } else if (status === 'cancelled') {
+            body = '<div class="cb-bill-done cb-bill-canceled">已取消，未记账</div>';
+        } else if (status === 'saving') {
+            body = '<div class="cb-bill-done">记账中…</div>';
+        } else {
+            var note = b.note ? '<div class="cb-bill-note">' + esc(b.note) + '</div>' : '';
+            body = '<div class="cb-bill-row"><span class="cb-bill-cat">' + cat.icon + ' ' + esc(cat.label) + '</span>' +
+                '<span class="cb-bill-amt">¥' + amt + '</span></div>' + note +
+                '<div class="cb-bill-actions">' +
+                '<button class="cb-bill-btn cb-bill-cancel" data-bill-cancel="' + idx + '">取消</button>' +
+                '<button class="cb-bill-btn cb-bill-ok" data-bill-ok="' + idx + '">确认记账</button></div>';
+        }
+        return '<div class="cb-msg assistant"><div class="cb-bill"><div class="cb-bill-title">📝 记入薄荷账？</div>' + body + '</div></div>';
+    }
+
+    /** 取消记账卡片：pending 显示账单信息 + 确认删除按钮，deleted/cancelled 显示终态。 */
+    function cancelBillBubbleHtml(b, cat, amt, status, idx) {
+        var body;
+        if (status === 'deleted') {
+            body = '<div class="cb-bill-done">✓ 已删除 · ' + cat.icon + ' ' + esc(cat.label) + ' ¥' + amt + '</div>';
+        } else if (status === 'cancelled') {
+            body = '<div class="cb-bill-done cb-bill-canceled">已取消，未删除</div>';
+        } else if (status === 'saving') {
+            body = '<div class="cb-bill-done">删除中…</div>';
+        } else {
+            var note = b.note ? '<div class="cb-bill-note">' + esc(b.note) + '</div>' : '';
+            body = '<div class="cb-bill-row"><span class="cb-bill-cat">' + cat.icon + ' ' + esc(cat.label) + '</span>' +
+                '<span class="cb-bill-amt">¥' + amt + '</span></div>' + note +
+                '<div class="cb-bill-actions">' +
+                '<button class="cb-bill-btn cb-bill-cancel" data-bill-cancel="' + idx + '">取消</button>' +
+                '<button class="cb-bill-btn cb-bill-del" data-bill-del="' + idx + '">确认删除</button></div>';
+        }
+        return '<div class="cb-msg assistant"><div class="cb-bill"><div class="cb-bill-title">🗑 取消这笔记账？</div>' + body + '</div></div>';
+    }
+
+    /** 记账接口是 @RequestBody Map 平铺（不能套 {body:{...}}），直接发 flat JSON。
+     *  成功置 saved，失败回退 pending（卡片可重试）；记的账与 H5 薄荷账同一后端数据。 */
+    function confirmBill(idx) {
+        var c = conv();
+        var m = c && c.messages[idx];
+        if (!m || !m.bill || m.billStatus === 'saved' || m.billStatus === 'saving') return;
+        var b = m.bill;
+        m.billStatus = 'saving';
+        saveConvs(); renderMsgs();
+        $.ajax({
+            url: 'bohe/bill/save', type: 'POST', contentType: 'application/json', dataType: 'json',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            data: JSON.stringify({
+                amount: b.amount, category: b.category,
+                note: b.note || null, date: todayStr()
+            })
+        }).done(function (res) {
+            var c2 = conv();
+            var m2 = c2 && c2.messages[idx];
+            if (!m2 || !m2.bill) return;
+            if (res && res.errorCode === '000000') {
+                m2.billStatus = 'saved';
+            } else {
+                m2.billStatus = 'pending';
+                alert(res && res.errorMsg ? res.errorMsg : '记账失败');
+            }
+            saveConvs(); renderMsgs();
+        }).fail(function () {
+            var c2 = conv();
+            var m2 = c2 && c2.messages[idx];
+            if (m2 && m2.bill) m2.billStatus = 'pending';
+            saveConvs(); renderMsgs();
+            alert('网络异常，记账失败');
+        });
+    }
+
+    function cancelBill(idx) {
+        var c = conv();
+        var m = c && c.messages[idx];
+        if (!m || !m.bill) return;
+        m.billStatus = 'cancelled';
+        saveConvs(); renderMsgs();
+    }
+
+    /** 取消记账接口：@RequestBody Map 平铺（不套 {body:{...}}），直接发 flat JSON {id}。
+     *  成功置 deleted，失败回退 pending（卡片可重试）。 */
+    function deleteBill(idx) {
+        var c = conv();
+        var m = c && c.messages[idx];
+        if (!m || !m.bill || m.billStatus === 'deleted' || m.billStatus === 'saving') return;
+        var b = m.bill;
+        if (!b.id) { alert('账单信息缺失，无法删除'); return; }
+        m.billStatus = 'saving';
+        saveConvs(); renderMsgs();
+        $.ajax({
+            url: 'bohe/bill/delete', type: 'POST', contentType: 'application/json', dataType: 'json',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            data: JSON.stringify({ id: b.id })
+        }).done(function (res) {
+            var c2 = conv();
+            var m2 = c2 && c2.messages[idx];
+            if (!m2 || !m2.bill) return;
+            if (res && res.errorCode === '000000') {
+                m2.billStatus = 'deleted';
+            } else {
+                m2.billStatus = 'pending';
+                alert(res && res.errorMsg ? res.errorMsg : '删除失败');
+            }
+            saveConvs(); renderMsgs();
+        }).fail(function () {
+            var c2 = conv();
+            var m2 = c2 && c2.messages[idx];
+            if (m2 && m2.bill) m2.billStatus = 'pending';
+            saveConvs(); renderMsgs();
+            alert('网络异常，删除失败');
+        });
     }
 
     function scrollBottom() {
@@ -321,8 +484,21 @@
                     var cc = null;
                     for (var i = 0; i < convs.length; i++) if (convs[i].id === convId) { cc = convs[i]; break; }
                     if (!cc) { $typing.removeClass('assistant').addClass('error').text('对话已删除'); return; } // Fix7: 竞态
-                    cc.messages.push({ role: 'assistant', content: res.body.reply });
-                    $typing.text(res.body.reply);
+                    var msgObj = { role: 'assistant', content: res.body.reply };
+                    // 后端识别出待确认账单（记账或取消记账）→ 附带结构化 bill，渲染确认卡片
+                    if (res.body.bill && res.body.bill.action) {
+                        msgObj.bill = {
+                            action: res.body.bill.action,
+                            amount: res.body.bill.amount,
+                            category: res.body.bill.category,
+                            note: res.body.bill.note,
+                            id: res.body.bill.id
+                        };
+                        msgObj.billStatus = 'pending';
+                    }
+                    cc.messages.push(msgObj);
+                    saveConvs(); // 含 bill 卡片状态一并落盘
+                    renderMsgs();
                     touchConv(convId);
                     renderList();
                 } else {
@@ -554,6 +730,17 @@
                 deleteConv(id);
                 renderHead(); renderList(); renderMsgs();
             });
+        });
+
+        // 记账确认卡片操作（委托：renderMsgs 会整体重渲，按钮按 data-bill-* 下标定位消息）
+        $('#cbMsgs').on('click', '[data-bill-ok]', function () {
+            confirmBill(Number($(this).data('bill-ok')));
+        });
+        $('#cbMsgs').on('click', '[data-bill-cancel]', function () {
+            cancelBill(Number($(this).data('bill-cancel')));
+        });
+        $('#cbMsgs').on('click', '[data-bill-del]', function () {
+            deleteBill(Number($(this).data('bill-del')));
         });
 
         // 登录态变化后重载对话（userId 键切换）

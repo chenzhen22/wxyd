@@ -3,6 +3,8 @@ package com.cyz.service;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import com.cyz.bohe.model.BoheBill;
+import com.cyz.bohe.service.BoheService;
 import com.cyz.dayinfo.agent.DayInfoAgentTools;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
@@ -71,6 +73,10 @@ public class ChatBotService {
     @Resource
     private DayInfoAgentTools searchTools;
 
+    /** 薄荷账服务（取消记账时查询并匹配待删除账单） */
+    @Resource
+    private BoheService boheService;
+
     @Value("${server.port:8090}")
     private int serverPort;
 
@@ -116,7 +122,53 @@ public class ChatBotService {
             + "\"url\":{\"type\":\"string\",\"description\":\"要打开的网页链接（来自 search_web 的结果）\"}"
             + "},\"required\":[\"url\"]}}}]";
 
+    /** 记账意图识别工具（OpenAI function 形态）：仅提取，不真正记账。
+     *  金额用「元」（可为小数）更贴合口语，后端转「分」交给前端确认卡片。 */
+    private static final String BILL_TOOL_JSON = "["
+            + "{\"type\":\"function\",\"function\":{"
+            + "\"name\":\"detect_bohe_bill\","
+            + "\"description\":\"识别用户的记账/消费意图，提取金额与分类。"
+            + "当用户消息表达记一笔账或一笔消费（如「午餐20」「打车花了30」「买了件衣服200」「早餐15块」）时调用。"
+            + "仅提取不真正记账，后续由用户在确认卡片上点确认才落账。\","
+            + "\"parameters\":{\"type\":\"object\",\"properties\":{"
+            + "\"amount\":{\"type\":\"number\",\"description\":\"金额（人民币元，可为小数），如 20 或 12.5\"},"
+            + "\"category\":{\"type\":\"string\",\"enum\":[\"food\",\"transport\",\"shop\",\"house\",\"fun\",\"medical\",\"study\",\"other\"],"
+            + "\"description\":\"分类：food餐饮 transport交通 shop购物 house居住 fun娱乐 medical医疗 study教育 other其他\"},"
+            + "\"note\":{\"type\":\"string\",\"description\":\"备注（如：午餐/打车/奶茶），缺省可为空\"}"
+            + "},\"required\":[\"amount\",\"category\"]}}},"
+            + "{\"type\":\"function\",\"function\":{"
+            + "\"name\":\"cancel_bohe_bill\","
+            + "\"description\":\"识别用户的取消记账意图，提取要取消的账单关键词。"
+            + "当用户消息表达取消/删除/撤销一笔已记的账（如「取消买衣服记账」「删掉午餐那笔」「把打车的账撤销」）时调用。"
+            + "仅识别不真正删除，后续由用户在确认卡片上点确认才删除。\","
+            + "\"parameters\":{\"type\":\"object\",\"properties\":{"
+            + "\"keyword\":{\"type\":\"string\",\"description\":\"要取消的账单关键词，如：买衣服/午餐/打车\"}"
+            + "},\"required\":[\"keyword\"]}}}]";
+
     private OkHttpClient client;
+
+    /** 记账草稿（模型识别出的待确认账单，金额已转整数分）。
+     *  action=save 为新增记账草稿；action=cancel 为待删除账单草稿（billId 指向现有账单）。 */
+    public static class BillDraft {
+        public String action = "save";
+        public long amountFen;
+        public String category;
+        public String note;
+        public Long billId;
+    }
+
+    /** 单次聊天的结构化结果：文本回复 + 可选的待确认账单。 */
+    public static class ChatResult {
+        public String reply;
+        public BillDraft bill;
+    }
+
+    /** executeToolCall 的返回：工具回灌消息 + 可能识别出的账单草稿。 */
+    private static class ToolResult {
+        final JSONObject message;
+        final BillDraft bill;
+        ToolResult(JSONObject message, BillDraft bill) { this.message = message; this.bill = bill; }
+    }
 
     @PostConstruct
     void init() {
@@ -133,10 +185,10 @@ public class ChatBotService {
      * @param userId         登录用户 id（仅日志）
      * @param conversationId 对话 id（仅日志/追踪，服务端不校验存在性）
      * @param messages       前端携带的上下文（[{role,content}]，最后一条应为当前提问）
-     * @return 模型回答文本
+     * @return 结构化结果（回复文本 + 可选的待确认账单）
      * @throws IllegalArgumentException 消息已 sanitize，可直接展示给用户
      */
-    public String chat(Long userId, String conversationId, List<Map<String, String>> messages) {
+    public ChatResult chat(Long userId, String conversationId, List<Map<String, String>> messages) {
         if (gatewayKey == null || gatewayKey.trim().isEmpty()) {
             throw new IllegalArgumentException("机器人未配置，请联系管理员");
         }
@@ -146,9 +198,15 @@ public class ChatBotService {
         JSONArray dialog = new JSONArray();
         dialog.add(systemMessage());
         dialog.addAll(normalize(messages));
-        JSONArray tools = webSearchEnabled ? JSON.parseArray(SEARCH_TOOL_JSON) : null;
+        // 工具 = 记账识别（始终）+ 可选联网搜索
+        JSONArray tools = new JSONArray();
+        tools.addAll(JSON.parseArray(BILL_TOOL_JSON));
+        if (webSearchEnabled) {
+            tools.addAll(JSON.parseArray(SEARCH_TOOL_JSON));
+        }
 
         String reply = null;
+        BillDraft bill = null;
         int rounds = 0;
         while (true) {
             long elapsed = System.currentTimeMillis() - start;
@@ -171,16 +229,23 @@ public class ChatBotService {
                 break;
             }
             for (int i = 0; i < calls.size(); i++) {
-                dialog.add(executeToolCall(calls.getJSONObject(i), conversationId));
+                ToolResult tr = executeToolCall(calls.getJSONObject(i), userId, conversationId);
+                if (tr.bill != null && bill == null) {
+                    bill = tr.bill; // 取首个识别到的账单草稿
+                }
+                dialog.add(tr.message);
             }
         }
         if (reply == null || reply.trim().isEmpty()) {
             reply = "";
         }
-        log.info("[CHATBOT] user={} conv={} messages={} rounds={} -> {} chars ms={}",
-                userId, conversationId, messages.size(), rounds, reply.length(),
+        ChatResult result = new ChatResult();
+        result.reply = reply;
+        result.bill = bill;
+        log.info("[CHATBOT] user={} conv={} messages={} rounds={} bill={} -> {} chars ms={}",
+                userId, conversationId, messages.size(), rounds, bill != null, reply.length(),
                 System.currentTimeMillis() - start);
-        return reply;
+        return result;
     }
 
     /**
@@ -195,6 +260,12 @@ public class ChatBotService {
         sb.append("你是「小泽助手」工作台的 AI 助手，用简体中文简洁友好地回答，适合手机屏幕阅读。");
         sb.append("\n当前时间：").append(time)
                 .append("。凡涉及「今天/现在/最近」的时间都以它为准，不要反问日期。");
+        sb.append("\n记账：当用户消息表达一笔消费或记账意图（如「午餐20」「打车花了30」「早餐15块」），")
+                .append("调用 detect_bohe_bill 工具提取金额与分类，然后简短确认金额与分类，")
+                .append("告知用户界面已弹出确认卡片、点确认才真正记账；不要自行修改或编造金额。");
+        sb.append("\n取消记账：当用户消息表达取消/删除/撤销一笔已记的账（如「取消买衣服记账」「删掉午餐那笔」），")
+                .append("调用 cancel_bohe_bill 工具提取要取消的账单关键词，然后简短复述将取消的账单，")
+                .append("告知用户界面已弹出取消确认卡片、点确认才真正删除；未确认前不要声称已删除。");
         if (webSearchEnabled) {
             sb.append("\n你可以调用工具联网：search_web 搜索（返回标题+链接）、fetch_page 打开网页读正文。")
                     .append("遇到实时信息（天气、新闻、价格、赛事等）先搜索；")
@@ -256,13 +327,14 @@ public class ChatBotService {
 
     /**
      * 执行模型请求的工具调用并构造 role:"tool" 回灌消息。
-     * 支持 search_web（搜索）与 fetch_page（打开网页读正文）；其余工具名/参数缺失时
-     * 如实回报不可用（模型会改口作答）。
+     * 支持 search_web（搜索）、fetch_page（打开网页读正文）、detect_bohe_bill（记账识别）
+     * 与 cancel_bohe_bill（取消记账识别）；其余工具名/参数缺失时如实回报不可用（模型会改口作答）。
      * <p>
      * GLM 系上游可能把 function.name 折叠为字面量 "tool"（dayinfo 智能体实测），
-     * 按参数键推断兜底（带 query → search_web，带 url → fetch_page）。
+     * 按参数键推断兜底（query→search_web，url→fetch_page，amount→detect_bohe_bill，
+     * keyword→cancel_bohe_bill）。
      */
-    private JSONObject executeToolCall(JSONObject call, String conversationId) {
+    private ToolResult executeToolCall(JSONObject call, Long userId, String conversationId) {
         String id = call.getString("id");
         JSONObject fn = call.getJSONObject("function");
         String name = fn == null ? "" : fn.getString("name");
@@ -276,18 +348,26 @@ public class ChatBotService {
         } catch (Exception e) {
             args = new JSONObject();
         }
-        // 名字折叠兜底：按参数键推断是哪个工具（两个工具参数键不重叠）
-        if (!"search_web".equals(name) && !"fetch_page".equals(name)) {
+        // 名字折叠兜底：按参数键推断是哪个工具（四个工具参数键不重叠）
+        if (!"search_web".equals(name) && !"fetch_page".equals(name) && !"detect_bohe_bill".equals(name)
+                && !"cancel_bohe_bill".equals(name)) {
             if (args.getString("query") != null) {
                 log.info("[CHATBOT] conv={} 工具名折叠 name={} -> search_web", conversationId, name);
                 name = "search_web";
             } else if (args.getString("url") != null) {
                 log.info("[CHATBOT] conv={} 工具名折叠 name={} -> fetch_page", conversationId, name);
                 name = "fetch_page";
+            } else if (args.get("amount") != null) {
+                log.info("[CHATBOT] conv={} 工具名折叠 name={} -> detect_bohe_bill", conversationId, name);
+                name = "detect_bohe_bill";
+            } else if (args.getString("keyword") != null) {
+                log.info("[CHATBOT] conv={} 工具名折叠 name={} -> cancel_bohe_bill", conversationId, name);
+                name = "cancel_bohe_bill";
             }
         }
 
         String content;
+        BillDraft bill = null;
         if ("search_web".equals(name) && args.getString("query") != null
                 && !args.getString("query").trim().isEmpty()) {
             long t0 = System.currentTimeMillis();
@@ -305,12 +385,78 @@ public class ChatBotService {
                     r.getInteger("length") == null ? 0 : r.getInteger("length"),
                     System.currentTimeMillis() - t0);
             content = truncate(r.toJSONString(), TOOL_RESULT_MAX_LEN);
+        } else if ("detect_bohe_bill".equals(name)) {
+            Number amt = toNumber(args.get("amount"));
+            String cat = args.getString("category");
+            if (amt != null && amt.doubleValue() > 0 && cat != null && !cat.trim().isEmpty()) {
+                bill = new BillDraft();
+                bill.amountFen = Math.round(amt.doubleValue() * 100);
+                bill.category = cat.trim();
+                bill.note = args.getString("note");
+                log.info("[CHATBOT] tool=detect_bohe_bill conv={} amount={} category={} note={}",
+                        conversationId, bill.amountFen, bill.category, bill.note);
+                JSONObject ok = new JSONObject();
+                ok.put("ok", true);
+                ok.put("amount", bill.amountFen);
+                ok.put("category", bill.category);
+                ok.put("note", bill.note);
+                ok.put("hint", "已识别，界面将弹出记账确认卡片；请告诉用户金额与分类、等其点确认。");
+                content = ok.toJSONString();
+            } else {
+                JSONObject bad = new JSONObject();
+                bad.put("ok", false);
+                bad.put("error", "金额或分类缺失，无法识别记账意图");
+                content = bad.toJSONString();
+            }
+        } else if ("cancel_bohe_bill".equals(name)) {
+            String keyword = args.getString("keyword");
+            if (keyword != null && !keyword.trim().isEmpty()) {
+                keyword = keyword.trim();
+                long uid = userId == null ? 0L : userId;
+                List<BoheBill> bills = boheService.listBills(uid, null, null);
+                BoheBill matched = null;
+                if (bills != null) {
+                    for (BoheBill b : bills) {
+                        if (matchBill(b, keyword)) { matched = b; break; }
+                    }
+                }
+                if (matched != null) {
+                    bill = new BillDraft();
+                    bill.action = "cancel";
+                    bill.billId = matched.getId();
+                    bill.amountFen = matched.getAmount() == null ? 0 : matched.getAmount();
+                    bill.category = matched.getCategory();
+                    bill.note = matched.getNote();
+                    log.info("[CHATBOT] tool=cancel_bohe_bill conv={} keyword={} -> billId={} category={} note={}",
+                            conversationId, keyword, bill.billId, bill.category, bill.note);
+                    JSONObject ok = new JSONObject();
+                    ok.put("ok", true);
+                    ok.put("billId", bill.billId);
+                    ok.put("amount", bill.amountFen);
+                    ok.put("category", bill.category);
+                    ok.put("note", bill.note);
+                    ok.put("hint", "已匹配到该笔账单，界面将弹出取消记账确认卡片；请复述将取消的账单、等用户点确认。");
+                    content = ok.toJSONString();
+                } else {
+                    log.info("[CHATBOT] tool=cancel_bohe_bill conv={} keyword={} 未匹配到账单", conversationId, keyword);
+                    JSONObject bad = new JSONObject();
+                    bad.put("ok", false);
+                    bad.put("error", "未找到与「" + keyword + "」匹配的账单");
+                    bad.put("hint", "请如实告知用户未找到对应账单，建议其打开薄荷账核对后再试。");
+                    content = bad.toJSONString();
+                }
+            } else {
+                JSONObject bad = new JSONObject();
+                bad.put("ok", false);
+                bad.put("error", "取消记账缺少关键词");
+                content = bad.toJSONString();
+            }
         } else {
             log.info("[CHATBOT] tool={} conv={} 不可用或参数缺失，如实回报", name, conversationId);
             JSONObject err = new JSONObject();
             err.put("ok", false);
             err.put("error", "工具 " + name + " 不可用");
-            err.put("hint", "可用工具：search_web（需 query 参数）、fetch_page（需 url 参数）");
+            err.put("hint", "可用工具：search_web（需 query）、fetch_page（需 url）、detect_bohe_bill（需 amount/category）、cancel_bohe_bill（需 keyword）");
             content = err.toJSONString();
         }
         JSONObject toolMsg = new JSONObject();
@@ -318,7 +464,7 @@ public class ChatBotService {
         toolMsg.put("tool_call_id", id == null || id.trim().isEmpty()
                 ? "call_" + Long.toHexString(System.currentTimeMillis()) : id);
         toolMsg.put("content", content);
-        return toolMsg;
+        return new ToolResult(toolMsg, bill);
     }
 
     /**
@@ -405,5 +551,42 @@ public class ChatBotService {
     private static String truncate(String s, int max) {
         if (s == null) return "";
         return s.length() <= max ? s : s.substring(0, max) + "…";
+    }
+
+    /** 宽松转数值：兼容模型返回的 number 或字符串（如 "20"、"12.5"）；失败返回 null。 */
+    private static Number toNumber(Object v) {
+        if (v instanceof Number) return (Number) v;
+        if (v == null) return null;
+        try { return new java.math.BigDecimal(String.valueOf(v).trim()); } catch (Exception e) { return null; }
+    }
+
+    /** 分类枚举 → 中文名（取消记账按关键词匹配分类用）。 */
+    private static String categoryLabel(String category) {
+        if (category == null) return null;
+        switch (category) {
+            case "food": return "餐饮";
+            case "transport": return "交通";
+            case "shop": return "购物";
+            case "house": return "居住";
+            case "fun": return "娱乐";
+            case "medical": return "医疗";
+            case "study": return "教育";
+            case "other": return "其他";
+            default: return null;
+        }
+    }
+
+    /** 按关键词匹配账单：备注或分类中文名互为包含即命中（listBills 已按最近在前排序，取第一条）。 */
+    private static boolean matchBill(BoheBill b, String keyword) {
+        if (keyword == null || keyword.trim().isEmpty()) return false;
+        String k = keyword.trim();
+        String note = b.getNote();
+        if (note != null && !note.trim().isEmpty()) {
+            String n = note.trim();
+            if (n.contains(k) || k.contains(n)) return true;
+        }
+        String label = categoryLabel(b.getCategory());
+        if (label != null && (label.contains(k) || k.contains(label))) return true;
+        return false;
     }
 }

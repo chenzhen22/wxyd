@@ -37,9 +37,20 @@ public class ChatBotController implements CommController {
             List<Map<String, String>> messages = (List<Map<String, String>>) body.get("messages");
             String conversationId = body.get("conversationId") == null ? ""
                     : String.valueOf(body.get("conversationId"));
-            String reply = chatBotService.chat(userId(session), conversationId, messages);
+            ChatBotService.ChatResult chatResult = chatBotService.chat(userId(session), conversationId, messages);
             Map<String, Object> out = new HashMap<>();
-            out.put("reply", reply);
+            out.put("reply", chatResult.reply);
+            if (chatResult.bill != null) {
+                Map<String, Object> bill = new HashMap<>();
+                bill.put("action", chatResult.bill.action == null ? "save" : chatResult.bill.action);
+                bill.put("amount", chatResult.bill.amountFen);
+                bill.put("category", chatResult.bill.category);
+                bill.put("note", chatResult.bill.note);
+                if (chatResult.bill.billId != null) {
+                    bill.put("id", chatResult.bill.billId);
+                }
+                out.put("bill", bill);
+            }
             result.setBody(out);
         } catch (IllegalArgumentException e) {
             result.setErrorEnum(com.cyz.constant.ErrorEnum.ERROR000015);

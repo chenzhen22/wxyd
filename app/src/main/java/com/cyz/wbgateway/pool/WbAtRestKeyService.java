@@ -162,13 +162,37 @@ public class WbAtRestKeyService {
                 out.add(base + "\\WorkBuddyAI\\WorkBuddyAI.exe");
             }
         }
+        // WorkBuddy 5.12+ 版本化布局：根目录 WorkBuddy.exe 只是启动器 stub，
+        // 忽略 ELECTRON_RUN_AS_NODE / -e；真正的 Electron 二进制在 versions/<ver>/WorkBuddy-app.exe
+        LinkedHashSet<String> prioritized = new LinkedHashSet<>();
+        for (String c : new ArrayList<>(out)) {
+            if (c == null) continue;
+            java.io.File parent = new java.io.File(c).getParentFile();
+            if (parent != null) prioritized.addAll(versionedAppExecutables(parent));
+        }
+        prioritized.addAll(out);
         List<String> exists = new ArrayList<>();
-        for (String c : out) {
+        for (String c : prioritized) {
             if (c != null && new java.io.File(c).isFile()) exists.add(c);
         }
         exeCandidates = exists;
         log.info("[WBPOOL] WorkBuddy exe 候选：{}", exists);
         return exists;
+    }
+
+    /** 版本化安装目录下的真实 Electron 二进制（versions/<ver>/WorkBuddy-app.exe），新版本优先 */
+    private static List<String> versionedAppExecutables(java.io.File installRoot) {
+        List<String> out = new ArrayList<>();
+        java.io.File[] dirs = new java.io.File(installRoot, "versions").listFiles(java.io.File::isDirectory);
+        if (dirs == null) return out;
+        java.util.Arrays.sort(dirs, (a, b) -> b.getName().compareTo(a.getName()));
+        for (java.io.File v : dirs) {
+            for (String name : new String[]{"WorkBuddy-app.exe", "WorkBuddyAI-app.exe"}) {
+                java.io.File exe = new java.io.File(v, name);
+                if (exe.isFile()) out.add(exe.getAbsolutePath());
+            }
+        }
+        return out;
     }
 
     /** 注册表 DisplayIcon/InstallLocation（powershell interop，编码免疫；失败返回空） */
@@ -228,6 +252,7 @@ public class WbAtRestKeyService {
         }
         String js = INLINE_JS; // 批内双引号包裹，单引号无需转义（转义反而破坏 JS 字符串）
         String batch = "@echo off\r\n"
+                + "cd /d C:\\Users\\Public\r\n"
                 + "set ELECTRON_RUN_AS_NODE=1\r\n"
                 + "\"" + winExe + "\" -e \"" + js + "\"\r\n";
         Path batchPath = onWsl()

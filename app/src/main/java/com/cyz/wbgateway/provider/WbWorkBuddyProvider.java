@@ -148,7 +148,11 @@ public class WbWorkBuddyProvider implements UpstreamProvider {
                             chainIdx++;
                             continue;
                         }
-                        failure = new WbUpstreamException(WbUpstreamException.KIND_SOFT_RATE, 429, ne.getMessage());
+                        Long recovery = client.soonestRecoveryMs(chain.get(chainIdx));
+                        String wait = recovery == null ? "" : "，retry in ~" + (recovery < 60_000L
+                                ? Math.max(1, recovery / 1000L) + "s"
+                                : (recovery < 3600_000L ? recovery / 60_000L + "m" : recovery / 3600_000L + "h"));
+                        failure = new WbUpstreamException(WbUpstreamException.KIND_SOFT_RATE, 429, ne.getMessage() + wait);
                         break;
                     }
                     cred = acc.getCredential().toWbCredential();
@@ -193,7 +197,9 @@ public class WbWorkBuddyProvider implements UpstreamProvider {
                     }
                 }
                 if (WbUpstreamException.KIND_SOFT_RATE.equals(e.getKind()) && acc != null) {
-                    client.onModelRateLimited(acc.getId(), chain.get(chainIdx));
+                    long now = System.currentTimeMillis();
+                    Long waitMs = e.getResetAtMs() != null ? e.getResetAtMs() - now : e.getRetryAfterMs();
+                    client.onModelRateLimited(acc.getId(), chain.get(chainIdx), waitMs);
                     acc = null;
                     if (switched++ < maxSwitch) continue;
                     if (canChain) { chainIdx++; continue; }

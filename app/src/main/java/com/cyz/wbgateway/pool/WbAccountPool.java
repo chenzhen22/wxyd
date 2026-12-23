@@ -148,6 +148,7 @@ public class WbAccountPool {
                     acc.setLastSuccessAtMs(old.getLastSuccessAtMs());
                     acc.setLastError(old.getLastError());
                     acc.setEnabled(old.isEnabled());
+                    acc.setRevokedRefreshSha256(old.getRevokedRefreshSha256());
                 }
                 next.put(en.getKey(), acc);
             }
@@ -268,12 +269,62 @@ public class WbAccountPool {
     /* ---------------- 失败/成功记账 ---------------- */
 
     public void onModelRateLimited(String id, String model) {
+        onModelRateLimited(id, model, null);
+    }
+
+    /** 上游明确给出 reset 时刻/Retry-After 时按它的窗口冷却（上限 7 天），否则用默认 60s */
+    public void onModelRateLimited(String id, String model, Long waitMs) {
         synchronized (lock) {
             WbPoolAccount a = accounts.get(id);
             if (a == null) return;
-            a.getModelCooldowns().put(model, System.currentTimeMillis() + MODEL_COOLDOWN_MS);
+            long wait = (waitMs == null || waitMs <= 0 || waitMs > 7L * 24 * 3600_000L)
+                    ? MODEL_COOLDOWN_MS : waitMs;
+            a.getModelCooldowns().put(model, System.currentTimeMillis() + wait);
             a.setRateLimitHits(a.getRateLimitHits() + 1);
-            log.info("[WBPOOL] 账号 {} 模型 {} 限流冷却 {}s", a.getLabel(), model, MODEL_COOLDOWN_MS / 1000);
+            log.info("[WBPOOL] 账号 {} 模型 {} 限流冷却 {}s", a.getLabel(), model, wait / 1000);
+        }
+    }
+
+    /** 同一模型最早的冷却恢复剩余时长（ms），供 429 文案给出「retry in ~Xm」；没有冷却返回 null */
+    public Long soonestRecoveryMs(String model) {
+        synchronized (lock) {
+            long now = System.currentTimeMillis();
+            Long soonest = null;
+            for (WbPoolAccount a : accounts.values()) {
+                if (!a.isEnabled() || a.refreshRevoked()) continue;
+                if (a.getCredentialDeadUntilMs() > now) continue;
+                long until = Math.max(model == null ? 0 : a.getModelCooldowns().getOrDefault(model, 0L),
+                        a.getCooldownUntilMs());
+                if (until <= now) continue;
+                soonest = soonest == null ? until - now : Math.min(soonest, until - now);
+            }
+            return soonest;
+        }
+    }
+
+    /** 上游明确撤销 refreshToken（12153 / invalid_grant / 401 refresh token revoked）：只存摘要，换入新令牌才解除 */
+    public void onRevoked(String id, String refreshToken, String reason) {
+        synchronized (lock) {
+            WbPoolAccount a = accounts.get(id);
+            if (a == null) return;
+            a.setRevokedRefreshSha256(sha256Hex(refreshToken));
+            a.setCredentialDeadUntilMs(Math.max(a.getCredentialDeadUntilMs(),
+                    System.currentTimeMillis() + DEAD_COOLDOWN_MS));
+            a.setLastError("refreshToken 被上游撤销：" + reason);
+            saveStore();
+            log.warn("[WBPOOL] 账号 {} refreshToken 被上游撤销（需重新登录换入新令牌）：{}", a.getLabel(), reason);
+        }
+    }
+
+    private static String sha256Hex(String s) {
+        try {
+            byte[] b = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(s.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(b.length * 2);
+            for (byte x : b) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -312,6 +363,73 @@ public class WbAccountPool {
         }
     }
 
+    /** 跨进程刷新租约（accounts.json.refresh.lock）：串行化同一账号的令牌刷新，避免重复消费 refreshToken */
+    public RefreshLease tryRefreshLease() {
+        try {
+            Path p = storePath().resolveSibling(storePath().getFileName() + ".refresh.lock");
+            Files.createDirectories(p.getParent());
+            java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(p,
+                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+            java.nio.channels.FileLock fl = ch.tryLock();
+            long deadline = System.currentTimeMillis() + 45_000L;
+            while (fl == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+                fl = ch.tryLock();
+            }
+            if (fl == null) { ch.close(); return null; }
+            return new RefreshLease(ch, fl);
+        } catch (Exception e) {
+            log.warn("[WBPOOL] 刷新租约不可用（本次不刷新，留给下次重试）：{}", e.getMessage());
+            return null;
+        }
+    }
+
+    public static class RefreshLease implements AutoCloseable {
+        private final java.nio.channels.FileChannel channel;
+        private final java.nio.channels.FileLock lock;
+        RefreshLease(java.nio.channels.FileChannel channel, java.nio.channels.FileLock lock) {
+            this.channel = channel; this.lock = lock;
+        }
+        @Override public void close() {
+            try { lock.release(); } catch (Exception ignore) {}
+            try { channel.close(); } catch (Exception ignore) {}
+        }
+    }
+
+    /** 租约内重读 store：别的进程已轮换则直接采用新令牌；已记录本令牌撤销则同步终态 */
+    public boolean adoptStoredRotation(String id) {
+        WbPoolAccount a = accounts.get(id);
+        WbPoolAccount stored = loadStore().get(id);
+        if (a == null || stored == null) return false;
+        WbPoolCredential cur = a.getCredential();
+        WbPoolCredential newer = stored.getCredential();
+        String digest = stored.getRevokedRefreshSha256();
+        if (digest != null && !digest.isEmpty() && cur.getRefreshToken() != null
+                && digest.equals(sha256Hex(cur.getRefreshToken()))) {
+            a.setRevokedRefreshSha256(digest);
+            return false;
+        }
+        if (cur.getRefreshToken() != null && cur.getRefreshToken().equals(newer.getRefreshToken())) return false;
+        long curIssue = cur.getLastRefreshAtMs() == null ? 0 : cur.getLastRefreshAtMs();
+        long newIssue = newer.getLastRefreshAtMs() == null ? 0 : newer.getLastRefreshAtMs();
+        if (newIssue <= curIssue) return false;
+        a.setCredential(newer);
+        a.setRevokedRefreshSha256(null);
+        a.setCooldownUntilMs(0);
+        a.setCredentialDeadUntilMs(0);
+        a.setModelCooldowns(new LinkedHashMap<>());
+        a.setLastError(null);
+        log.info("[WBPOOL] 账号 {} 采用了其它进程已轮换的令牌，不重复消费 refreshToken", a.getLabel());
+        return true;
+    }
+
+    public boolean isRevoked(String id) {
+        synchronized (lock) {
+            WbPoolAccount a = accounts.get(id);
+            return a != null && a.refreshRevoked();
+        }
+    }
+
     /** 刷新成功：更新凭据 + 清全部冷却 + 持久化 */
     public void onRefreshed(String id, WbPoolCredential refreshed) {
         synchronized (lock) {
@@ -324,6 +442,7 @@ public class WbAccountPool {
             a.setCredentialDeadUntilMs(0);
             a.setModelCooldowns(new LinkedHashMap<>());
             a.setLastError(null);
+            a.setRevokedRefreshSha256(null);
             saveStore();
             log.info("[WBPOOL] 账号 {} 令牌已刷新并清冷却", a.getLabel());
         }
@@ -498,6 +617,7 @@ public class WbAccountPool {
                 a.setAlternates(new ArrayList<>(creds.subList(1, creds.size())));
                 Boolean en = o.getBoolean("enabled");
                 a.setEnabled(en == null || en);  // 旧 store 无该字段默认启用
+                a.setRevokedRefreshSha256(o.getString("revokedRefreshSha256"));
                 out.put(a.getId(), a);
             }
         } catch (Exception ignore) {
@@ -549,6 +669,7 @@ public class WbAccountPool {
                 o.put("id", a.getId());
                 o.put("label", a.getLabel());
                 o.put("enabled", a.isEnabled());
+                o.put("revokedRefreshSha256", a.getRevokedRefreshSha256());
                 o.put("savedAtMs", System.currentTimeMillis());
                 JSONArray creds = new JSONArray();
                 for (WbPoolCredential c : a.allCredentials()) creds.add(credToJson(c));

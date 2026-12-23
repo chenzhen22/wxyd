@@ -32,6 +32,28 @@ public class WbPoolAccount {
     private String lastError;
     /** 管理员开关：false = 模型调用不再使用该账号（仅影响 pick()，展示/积分查询不受影响） */
     private boolean enabled = true;
+    /** 上游明确撤销的 refreshToken 摘要（SHA-256 hex）：仅换入新 refreshToken 自动解除，落盘持久化 */
+    private String revokedRefreshSha256;
+
+    public boolean refreshRevoked() {
+        String digest = revokedRefreshSha256;
+        return digest != null && !digest.isEmpty()
+                && credential != null && credential.getRefreshToken() != null
+                && !credential.getRefreshToken().isEmpty()
+                && digest.equals(sha256Hex(credential.getRefreshToken()));
+    }
+
+    private static String sha256Hex(String s) {
+        try {
+            byte[] b = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(b.length * 2);
+            for (byte x : b) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /** 主凭据 + 备用凭据（主在前） */
     public List<WbPoolCredential> allCredentials() {
@@ -45,7 +67,7 @@ public class WbPoolAccount {
 
     public boolean available(long now, String model) {
         if (!enabled) return false;
-        if (credentialDeadUntilMs > now || cooldownUntilMs > now) return false;
+        if (credentialDeadUntilMs > now || cooldownUntilMs > now || refreshRevoked()) return false;
         Long until = modelCooldowns.get(model);
         return until == null || until <= now;
     }

@@ -75,8 +75,9 @@ public class TraePersonalLoginService {
 
     /**
      * 消费扫码回调：取 query 的 state 校验（存在/未过期，成功即移除=单次消费），
-     * 再把**原始整串回调 URL** 委托给 {@link TraeClient#exchangePersonalInput}
-     * （其内部支持回调整段 URL / 裸 JWT / 裸 RT 全形态解析，落个人槽）。
+     * 再用 {@link #parseTraeCallback} 解析（RT/userJwt.Token/userInfo/PKCE 拒绝），
+     * 解析结果交给 {@link TraeClient} 直接落个人槽（RT → 个人版 Exchange；仅 Token → JWT 直用）。
+     * 解析只做一次（回调路径不走 {@link TraeClient#exchangePersonalInput} 的粘贴降级解析）。
      * 失败时抛 IllegalStateException，消息不含 query 内容。
      */
     public synchronized TraeCredentialStore.Credential consumeCallback(String url) {
@@ -91,7 +92,10 @@ public class TraePersonalLoginService {
         if (expiry < System.currentTimeMillis()) {
             throw new IllegalStateException("state 已过期，请重新发起扫码登录");
         }
-        return traeClient.exchangePersonalInput(url);
+        // 单一解析：parseTraeCallback 校验 + 提取，直接落个人槽（不做粘贴降级的企业 Exchange 试探）
+        JSONObject parsed = parseTraeCallback(url);
+        return traeClient.ingestPersonalParsed(parsed.getString("refreshToken"),
+                parsed.getString("accessToken"), parsed.getString("uid"), parsed.getString("nickname"));
     }
 
     /** 从回调 URL 提取 state 参数值（原样，不回显到日志/异常） */

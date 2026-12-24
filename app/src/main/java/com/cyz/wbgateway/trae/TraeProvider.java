@@ -91,11 +91,7 @@ public class TraeProvider implements UpstreamProvider {
         catalogSourceLabel = "empty";
         // 个人槽优先：凭据存在且 token 非空才尝试，失败/拉空静默落到企业槽
         if (personalEnabled) {
-            TraeCredentialStore.Credential pcred = null;
-            try {
-                pcred = client.credential(TraeClient.Slot.PERSONAL);
-            } catch (Exception ignore) {
-            }
+            TraeCredentialStore.Credential pcred = slotCredentialOrNull(TraeClient.Slot.PERSONAL);
             if (pcred != null && !pcred.accessToken.isEmpty()) {
                 fresh = pullCatalog(pcred);
                 if (!fresh.getModels().isEmpty()) catalogSourceLabel = "personal-live";
@@ -103,11 +99,7 @@ public class TraeProvider implements UpstreamProvider {
         }
         // 企业槽：个人槽没拿到目录才用
         if (fresh.getModels().isEmpty()) {
-            TraeCredentialStore.Credential cred = null;
-            try {
-                cred = client.credential(TraeClient.Slot.ENTERPRISE);
-            } catch (Exception ignore) {
-            }
+            TraeCredentialStore.Credential cred = slotCredentialOrNull(TraeClient.Slot.ENTERPRISE);
             if (cred != null && !cred.accessToken.isEmpty()) {
                 fresh = pullCatalog(cred);
                 if (!fresh.getModels().isEmpty()) catalogSourceLabel = "enterprise-live";
@@ -268,12 +260,7 @@ public class TraeProvider implements UpstreamProvider {
         for (int s = 0; s < slots.length; s++) {
             TraeClient.Slot slot = slots[s];
             if (slot == TraeClient.Slot.PERSONAL && !personalEnabled) continue;
-            TraeCredentialStore.Credential probe = null;
-            try {
-                probe = client.credential(slot);
-            } catch (Exception ignore) {
-            }
-            if (probe == null) continue;   // 该槽无凭据 → 跳过
+            if (slotCredentialOrNull(slot) == null) continue;   // 该槽无凭据 → 跳过
             try {
                 return openSlot(slot, candidates, body, allowModelFallback);
             } catch (WbUpstreamException e) {

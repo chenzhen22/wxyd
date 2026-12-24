@@ -61,13 +61,11 @@ public class TraeClient {
         ENTERPRISE, PERSONAL
     }
 
-    /** 单槽位运行态（缓存/死标志/最近刷新错误）；usage 仅企业槽使用（个人版无 ide_user_ent_usage） */
+    /** 单槽位运行态（缓存/死标志/最近刷新错误）；企业资源包余额缓存类级仅企业槽（个人版无 ide_user_ent_usage） */
     private static class SlotState {
         TraeCredentialStore.Credential cached;
         boolean rtDead;
         String lastError = "";
-        long[] usage;
-        long usageAt;
     }
 
     private final Map<Slot, SlotState> states = new LinkedHashMap<>();
@@ -87,6 +85,10 @@ public class TraeClient {
     @Value("${wxyd.trae.enabled:true}")
     private boolean enabled;
 
+    /** 个人版槽位开关（默认开启；无个人凭据时各处自动跳过） */
+    @Value("${wxyd.trae.personal.enabled:true}")
+    private boolean personalEnabled;
+
     public final OkHttpClient http = new OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.SECONDS)
@@ -96,6 +98,10 @@ public class TraeClient {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    public boolean isPersonalEnabled() {
+        return personalEnabled;
     }
 
     public synchronized boolean refreshTokenDead() {
@@ -244,6 +250,16 @@ public class TraeClient {
 
     private TraeCredentialStore.Credential ingestJwt(Slot slot, String token, String uid, String nickname,
                                                      String tenantId, String refreshToken) {
+        TraeCredentialStore.Credential c = buildJwtCredential(token, uid, nickname, tenantId, refreshToken);
+        store(slot, c);
+        log.info("[TRAE] 凭据已更新（JWT 直用，槽位={}）：uid={} tenant={} expires={}",
+                slot, c.uid, c.enterpriseId, new java.util.Date(c.expiresAtMs));
+        return c;
+    }
+
+    /** JWT → 凭据（不落盘）：uid/昵称/租户从 payload 兜底解析，exp 必须可解析 */
+    private TraeCredentialStore.Credential buildJwtCredential(String token, String uid, String nickname,
+                                                              String tenantId, String refreshToken) {
         String uid2 = uid, nickname2 = nickname, tenant2 = tenantId;
         try {
             String[] parts = token.split("\\.");
@@ -268,11 +284,7 @@ public class TraeClient {
         if (expMs <= 0) {
             throw new IllegalStateException("JWT 无法解析过期时间（可能不是 IDE 令牌）");
         }
-        TraeCredentialStore.Credential c = newCredential(token, refreshToken, expMs, uid2, nickname2, tenant2);
-        store(slot, c);
-        log.info("[TRAE] 凭据已更新（JWT 直用，槽位={}）：uid={} tenant={} expires={}",
-                slot, uid2, tenant2, new java.util.Date(expMs));
-        return c;
+        return newCredential(token, refreshToken, expMs, uid2, nickname2, tenant2);
     }
 
     private TraeCredentialStore.Credential ingestJwt(String token, String uid) {
@@ -287,7 +299,7 @@ public class TraeClient {
     }
 
     /**
-     * 个人版粘贴入口（自动识别凭据形态，最终只落 PERSONAL 槽或企业槽）：
+     * 个人版粘贴入口（自动识别凭据形态，最终只落个人槽或企业槽）：
      * <ul>
      *   <li>裸 refresh_token：先按企业版 Exchange 试——成功即企业凭据（企业槽不动，落盘企业文件）；
      *       若报 RT 失效类错误（30021/「已失效」），再按个人版 Exchange 试一次，成功记入个人版槽；</li>
@@ -336,27 +348,23 @@ public class TraeClient {
 
     /** 个人版回调 URL：解析 userJwt/refreshToken 后一律走个人版路径（落个人槽） */
     private TraeCredentialStore.Credential ingestPersonalCallbackUrl(String url) {
-        java.net.URI uri;
-        try {
-            uri = java.net.URI.create(url);
-        } catch (Exception e) {
-            throw new IllegalStateException("回调 URL 无法解析");
-        }
-        String query = uri.getQuery() == null ? "" : uri.getQuery();
-        String userJwtRaw = queryParam(query, "userJwt");
-        String refreshParam = queryParam(query, "refreshToken");
+        JSONObject parsed = TraePersonalLoginService.parseTraeCallback(url);
+        return ingestPersonalParsed(parsed.getString("refreshToken"), parsed.getString("accessToken"),
+                parsed.getString("uid"), parsed.getString("nickname"));
+    }
 
-        if (!userJwtRaw.isEmpty()) {
-            JSONObject jwt = jsonParam(userJwtRaw);
-            String token = jwt == null ? "" : text(jwt, "Token", "token");
-            String rt = jwt == null ? "" : text(jwt, "RefreshToken", "refreshToken");
-            if (!token.isEmpty()) return ingestJwtToSlot(token, Slot.PERSONAL, rt);
-            throw new IllegalStateException("回调 URL 的 userJwt 里没有 Token");
+    /**
+     * 个人版凭据落槽（已解析形态，回调用——解析只在 {@link TraePersonalLoginService#parseTraeCallback}
+     * 做一次）：refreshToken 非空走个人版 Exchange；否则 accessToken（userJwt.Token）个人槽 JWT 直用。
+     * 调用方保证两者至少一个非空（parseTraeCallback 已校验）。
+     */
+    synchronized TraeCredentialStore.Credential ingestPersonalParsed(String refreshToken, String accessToken,
+                                                                     String uid, String nickname) {
+        if (!isBlank(refreshToken)) {
+            return exchangePersonal(refreshToken, uid == null ? "" : uid, nickname == null ? "" : nickname);
         }
-        if (!refreshParam.isEmpty()) {
-            return exchangePersonal(refreshParam, "", "");
-        }
-        throw new IllegalStateException("回调 URL 未携带 userJwt.Token 或 refreshToken");
+        return ingestJwtToSlot(accessToken, Slot.PERSONAL, uid == null ? "" : uid,
+                nickname == null ? "" : nickname, "");
     }
 
     /** JWT 直用并落到指定槽位（个人版粘贴/回调用；企业槽入口走 ingestJwt） */
@@ -364,14 +372,27 @@ public class TraeClient {
         return ingestJwtToSlot(token, slot, "");
     }
 
-    private TraeCredentialStore.Credential ingestJwtToSlot(String token, Slot slot, String refreshToken) {
-        TraeCredentialStore.Credential c = ingestJwt(slot, token, "", "", "", refreshToken);
+    /** JWT 直用落个人槽（回调已解析形态：uid/昵称从回调 userInfo 带入） */
+    private TraeCredentialStore.Credential ingestJwtToSlot(String token, Slot slot,
+                                                           String uid, String nickname, String refreshToken) {
+        TraeCredentialStore.Credential c = buildJwtCredential(token, uid, nickname, "", refreshToken);
         if (slot == Slot.PERSONAL) {
             c = getUserInfo(c);
-            store(Slot.PERSONAL, c);
-            log.info("[TRAE] 个人版凭据已更新（JWT 直用）：uid={} expires={}",
-                    c.uid, c.expiresAtMs > 0 ? new java.util.Date(c.expiresAtMs) : "未知");
         }
+        store(slot, c);
+        log.info("[TRAE] 个人版凭据已更新（JWT 直用）：uid={} expires={}",
+                c.uid, c.expiresAtMs > 0 ? new java.util.Date(c.expiresAtMs) : "未知");
+        return c;
+    }
+
+    private TraeCredentialStore.Credential ingestJwtToSlot(String token, Slot slot, String refreshToken) {
+        TraeCredentialStore.Credential c = buildJwtCredential(token, "", "", "", refreshToken);
+        if (slot == Slot.PERSONAL) {
+            c = getUserInfo(c);
+        }
+        store(slot, c);
+        log.info("[TRAE] 个人版凭据已更新（JWT 直用）：uid={} expires={}",
+                c.uid, c.expiresAtMs > 0 ? new java.util.Date(c.expiresAtMs) : "未知");
         return c;
     }
 
@@ -654,37 +675,85 @@ public class TraeClient {
     public Map<String, Object> status() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", enabled);
+        // 企业槽：现状全部字段（顶层保留 = 企业槽值，兼容现有前端）
+        Map<String, Object> ent = new LinkedHashMap<>();
         TraeCredentialStore.Credential c = null;
         try {
-            c = credential();
+            c = credential(Slot.ENTERPRISE);
         } catch (Exception ignore) {
         }
-        out.put("signedIn", c != null);
+        ent.put("signedIn", c != null);
         if (c != null) {
-            out.put("user", c.nickname.isEmpty() ? c.uid : c.nickname);
-            out.put("uid", c.uid);
-            out.put("enterpriseId", c.enterpriseId);
-            out.put("phone", c.phone);
-            out.put("email", c.email);
-            out.put("expiresAtMs", c.expiresAtMs);
-            out.put("usable", c.expiresAtMs <= 0 || c.expiresAtMs > System.currentTimeMillis());
-            out.put("refreshable", c.refreshable() && !c.refreshToken.startsWith("eyJ"));
+            ent.put("user", c.nickname.isEmpty() ? c.uid : c.nickname);
+            ent.put("uid", c.uid);
+            ent.put("enterpriseId", c.enterpriseId);
+            ent.put("phone", c.phone);
+            ent.put("email", c.email);
+            ent.put("expiresAtMs", c.expiresAtMs);
+            ent.put("usable", c.expiresAtMs <= 0 || c.expiresAtMs > System.currentTimeMillis());
+            ent.put("refreshable", c.refreshable() && !c.refreshToken.startsWith("eyJ"));
         }
-        out.put("refreshTokenDead", refreshTokenDead());
-        if (!lastRefreshError().isEmpty()) out.put("refreshError", lastRefreshError());
+        ent.put("refreshTokenDead", refreshTokenDead(Slot.ENTERPRISE));
+        if (!lastRefreshError(Slot.ENTERPRISE).isEmpty()) {
+            ent.put("refreshError", lastRefreshError(Slot.ENTERPRISE));
+        }
         long[] u = usage();
-        out.put("credits", u[0]);
+        ent.put("credits", u[0]);
         try {
-            CheckinStatus cs = checkinStatus();
+            CheckinStatus cs = checkinStatus(Slot.ENTERPRISE);
             Map<String, Object> ck = new LinkedHashMap<>();
             ck.put("enabled", cs.enabled);
             ck.put("checkedIn", cs.checkedIn);
             ck.put("dailyCredit", cs.dailyCredit);
-            out.put("checkin", ck);
+            ent.put("checkin", ck);
         } catch (Exception e) {
-            out.put("checkin", java.util.Collections.singletonMap("message", TraeCredentialStore.brief(e.getMessage())));
+            ent.put("checkin", java.util.Collections.singletonMap("message",
+                    TraeCredentialStore.brief(e.getMessage())));
         }
+        out.putAll(ent);
+        out.put("enterprise", ent);
+        out.put("personal", personalStatus());
         return out;
+    }
+
+    /** 个人槽状态子表：无凭据时 signedIn=false（无凭据相关字段）；不含 credits/usage（个人版无 ide_user_ent_usage） */
+    private Map<String, Object> personalStatus() {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("enabled", personalEnabled);
+        TraeCredentialStore.Credential pc = null;
+        if (personalEnabled) {
+            try {
+                pc = credential(Slot.PERSONAL);
+            } catch (Exception ignore) {
+            }
+        }
+        p.put("signedIn", pc != null);
+        if (pc != null) {
+            p.put("user", pc.nickname.isEmpty() ? pc.uid : pc.nickname);
+            p.put("uid", pc.uid);
+            p.put("expiresAtMs", pc.expiresAtMs);
+            p.put("usable", pc.expiresAtMs <= 0 || pc.expiresAtMs > System.currentTimeMillis());
+            p.put("refreshable", pc.refreshable() && !pc.refreshToken.startsWith("eyJ"));
+        }
+        p.put("refreshTokenDead", refreshTokenDead(Slot.PERSONAL));
+        if (!lastRefreshError(Slot.PERSONAL).isEmpty()) {
+            p.put("refreshError", lastRefreshError(Slot.PERSONAL));
+        }
+        // 签到：无凭据时 guarded 跳过
+        Map<String, Object> ck = new LinkedHashMap<>();
+        if (pc != null) {
+            try {
+                CheckinStatus cs = checkinStatus(Slot.PERSONAL);
+                ck.put("enabled", cs.enabled);
+                ck.put("checkedIn", cs.checkedIn);
+                ck.put("dailyCredit", cs.dailyCredit);
+            } catch (Exception e) {
+                ck = new LinkedHashMap<>();
+                ck.put("message", TraeCredentialStore.brief(e.getMessage()));
+            }
+        }
+        p.put("checkin", ck);
+        return p;
     }
 
     /* ==================== HTTP helpers ==================== */
@@ -895,9 +964,14 @@ public class TraeClient {
         public long extraCredits;
     }
 
-    /** 查签到状态（enable/checked_in/daily credits）；HTTP 异常抛出由调用方兜 */
+    /** 查签到状态（企业槽；enable/checked_in/daily credits）；HTTP 异常抛出由调用方兜 */
     public synchronized CheckinStatus checkinStatus() {
-        TraeCredentialStore.Credential c = credential();
+        return checkinStatus(Slot.ENTERPRISE);
+    }
+
+    /** 查指定槽位签到状态（enable/checked_in/daily credits）；HTTP 异常抛出由调用方兜 */
+    public synchronized CheckinStatus checkinStatus(Slot slot) {
+        TraeCredentialStore.Credential c = credential(slot);
         JSONObject resp = postJson(UG_HOST + CHECKIN_STATUS_PATH, new JSONObject(), checkinHeaders(c));
         CheckinStatus s = new CheckinStatus();
         s.enabled = Boolean.TRUE.equals(resp.getBoolean("enable"));
@@ -907,12 +981,17 @@ public class TraeClient {
         return s;
     }
 
-    /** 领取当日签到奖励；返回 {ok, code, message}，网络/HTTP 失败归 ok=false 不抛 */
+    /** 领取当日签到奖励（企业槽）；返回 {ok, code, message}，网络/HTTP 失败归 ok=false 不抛 */
     public synchronized Map<String, Object> checkinClaim() {
+        return checkinClaim(Slot.ENTERPRISE);
+    }
+
+    /** 领取指定槽位当日签到奖励；返回 {ok, code, message}，网络/HTTP 失败归 ok=false 不抛 */
+    public synchronized Map<String, Object> checkinClaim(Slot slot) {
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("ok", false);
         try {
-            TraeCredentialStore.Credential c = credential();
+            TraeCredentialStore.Credential c = credential(slot);
             JSONObject resp = postJson(UG_HOST + CHECKIN_CLAIM_PATH, new JSONObject(), checkinHeaders(c));
             int code = resp.getIntValue("code");
             out.put("code", code);

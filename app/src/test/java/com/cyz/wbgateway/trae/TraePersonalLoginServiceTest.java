@@ -244,19 +244,20 @@ public class TraePersonalLoginServiceTest {
     @Test
     public void consumeCallbackValidatesThenDelegatesToParse() throws Exception {
         // 注册 state 后用带 userJwt.Token 的回调走通 state 校验；
-        // exchangePersonalInput 由真实 TraeClient 走网络，此处仅注入 stub 验证委托。
+        // ingestPersonalParsed 由真实 TraeClient 走网络，此处仅注入 stub 验证委托（单一解析：回调路径
+        // 经 parseTraeCallback 解析后把 RT/Token 直接交给 TraeClient，不再走 exchangePersonalInput 粘贴降级）。
         service.startLogin();
         @SuppressWarnings("unchecked")
         Map<String, Long> states = (Map<String, Long>) statesField(service);
         String state = states.keySet().iterator().next();
         String jwt = enc("{\"Token\":\"tk\"}");
 
-        // 拦截 delegate：state 校验通过后应先 parseTraeCallback 再委托 exchangePersonalInput
         TraeClient stub = new TraeClient() {
             @Override
-            public synchronized TraeCredentialStore.Credential exchangePersonalInput(String input) {
-                // 委托收到的应是原始整串 URL
-                throw new RuntimeException("DELEGATED:" + input);
+            public synchronized TraeCredentialStore.Credential ingestPersonalParsed(
+                    String refreshToken, String accessToken, String uid, String nickname) {
+                // 委托收到的应是解析出的 Token（userJwt.Token），而非原始 URL
+                throw new RuntimeException("DELEGATED:token=" + accessToken);
             }
         };
         setField(service, "traeClient", stub);
@@ -266,7 +267,7 @@ public class TraePersonalLoginServiceTest {
             service.consumeCallback(url);
             fail("应委托给 TraeClient 并被 stub 拦截");
         } catch (RuntimeException e) {
-            assertTrue(e.getMessage().contains("DELEGATED:" + url));
+            assertTrue(e.getMessage(), e.getMessage().contains("DELEGATED:token=tk"));
         }
         // state 已消费（single-use）
         assertTrue(!states.containsKey(state));

@@ -72,12 +72,42 @@ public class TraeAdminController {
         return result;
     }
 
-    /** 状态（登录态/额度/目录来源） */
+    /** 状态（登录态/额度/目录来源，双槽结构：enterprise/personal 子表 + 顶层兼容字段） */
     @GetMapping("status")
     public Result status(HttpSession session) {
         Result result = Result.getInstance();
         if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
         result.setBody(traeProvider.status());
+        return result;
+    }
+
+    /**
+     * 个人版粘贴降级入口（扫码登录不可用时的备用通道）：body.credential（兼容 refreshToken key）。
+     * 三种形态皆可：IDE 回调整段 URL / 裸 JWT / refresh_token（自动识别，最终落个人槽或企业槽）。
+     */
+    @PostMapping("personal/credential")
+    public Result savePersonalCredential(@RequestBody(required = false) Result req, HttpSession session) {
+        Result result = Result.getInstance();
+        if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        Map<String, Object> body = (req != null && req.getBody() instanceof Map)
+                ? (Map<String, Object>) req.getBody() : new LinkedHashMap<>();
+        String credentialInput = body.get("credential") == null ? "" : String.valueOf(body.get("credential"));
+        if (credentialInput.isEmpty() && body.get("refreshToken") != null) {
+            credentialInput = String.valueOf(body.get("refreshToken"));
+        }
+        try {
+            TraeCredentialStore.Credential c = traeClient.exchangePersonalInput(credentialInput);
+            log.info("[TRAE] 管理员粘贴个人版凭据成功：uid={}", c.uid);
+            result.setBody(traeProvider.status());
+        } catch (IllegalStateException e) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg(e.getMessage());
+            log.warn("[TRAE] 粘贴个人版凭据失败：{}", e.getMessage());
+        } catch (Exception e) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("个人版凭据换取失败：" + TraeCredentialStore.brief(e.getMessage()));
+            log.warn("[TRAE] 粘贴个人版凭据异常：{}", TraeCredentialStore.brief(e.getMessage()));
+        }
         return result;
     }
 

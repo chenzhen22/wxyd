@@ -369,24 +369,13 @@ public class TraeClient {
 
     /** JWT 直用并落到指定槽位（个人版粘贴/回调用；企业槽入口走 ingestJwt） */
     private TraeCredentialStore.Credential ingestJwtToSlot(String token, Slot slot) {
-        return ingestJwtToSlot(token, slot, "");
+        return ingestJwtToSlot(token, slot, "", "", "");
     }
 
     /** JWT 直用落个人槽（回调已解析形态：uid/昵称从回调 userInfo 带入） */
     private TraeCredentialStore.Credential ingestJwtToSlot(String token, Slot slot,
                                                            String uid, String nickname, String refreshToken) {
         TraeCredentialStore.Credential c = buildJwtCredential(token, uid, nickname, "", refreshToken);
-        if (slot == Slot.PERSONAL) {
-            c = getUserInfo(c);
-        }
-        store(slot, c);
-        log.info("[TRAE] 个人版凭据已更新（JWT 直用）：uid={} expires={}",
-                c.uid, c.expiresAtMs > 0 ? new java.util.Date(c.expiresAtMs) : "未知");
-        return c;
-    }
-
-    private TraeCredentialStore.Credential ingestJwtToSlot(String token, Slot slot, String refreshToken) {
-        TraeCredentialStore.Credential c = buildJwtCredential(token, "", "", "", refreshToken);
         if (slot == Slot.PERSONAL) {
             c = getUserInfo(c);
         }

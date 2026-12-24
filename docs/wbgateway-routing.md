@@ -409,7 +409,7 @@ TTL 5 分钟重扫。
 | `GET gateway/admin/trae/personal/callback` | 浏览器回调（免管理员 Session，state 单次鉴权），换取并落盘个人版凭据 |
 | `POST gateway/admin/trae/personal/credential` | 粘贴降级（裸 RT/裸 JWT/回调整段 URL） |
 
-status 接口（`GET gateway/admin/trae/status`）返回双槽结构：`{enterprise:{...现状}, personal:{signedIn, uid, user, refreshable, refreshTokenDead, expiresAt, credits, catalog}}` + 顶层兼容字段。
+status 接口（`GET gateway/admin/trae/status`）返回双槽结构：`{enterprise:{...现状}, personal:{enabled, signedIn, user, uid, expiresAtMs, usable, refreshable, refreshTokenDead, refreshError?, checkin:{enabled, checkedIn, dailyCredit}}}` + 顶层兼容字段（含 `catalogSource`）。
 
 ### 端点与常量（`TraeClient`）
 

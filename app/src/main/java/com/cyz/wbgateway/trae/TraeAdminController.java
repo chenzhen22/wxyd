@@ -4,6 +4,7 @@ import com.cyz.constant.ErrorEnum;
 import com.cyz.pojo.Result;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -38,6 +39,10 @@ public class TraeAdminController {
         Integer role = (Integer) session.getAttribute("role");
         return role == null || role != 0;
     }
+
+    /** 个人版功能总开关（wxyd.trae.personal.enabled，默认开） */
+    @Value("${wxyd.trae.personal.enabled:true}")
+    private boolean personalEnabled;
 
     /** 粘贴 refresh_token：Exchange + GetUserInfo + 落盘，立即生效 */
     @PostMapping("credential")
@@ -89,6 +94,11 @@ public class TraeAdminController {
     public Result savePersonalCredential(@RequestBody(required = false) Result req, HttpSession session) {
         Result result = Result.getInstance();
         if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        if (!personalEnabled) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("个人版功能已禁用（wxyd.trae.personal.enabled=false）");
+            return result;
+        }
         Map<String, Object> body = (req != null && req.getBody() instanceof Map)
                 ? (Map<String, Object>) req.getBody() : new LinkedHashMap<>();
         String credentialInput = body.get("credential") == null ? "" : String.valueOf(body.get("credential"));
@@ -121,6 +131,11 @@ public class TraeAdminController {
     public Result personalLogin(HttpSession session) {
         Result result = Result.getInstance();
         if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        if (!personalEnabled) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("个人版功能已禁用（wxyd.trae.personal.enabled=false）");
+            return result;
+        }
         try {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("loginUrl", personalLoginService.startLogin());

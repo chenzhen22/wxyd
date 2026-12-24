@@ -55,7 +55,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/app/**",
                         "/approveUser", "/rejectUser", "/deleteUser",
                         "/queryMessage", "/addMessage", "/delMessage"
-                );
+                )
+                // TRAE 个人版扫码回调：浏览器跳转无 Session（授权页新开 WebView），
+                // 靠预置 state（10 分钟有效、单次消费）防伪造，放行登录拦截。
+                .excludePathPatterns("/gateway/admin/trae/personal/callback");
         // 注意：/welfare/** 与 /welfare-img/** 不在拦截范围内——福利专区为公开只读
         // 数据（分享链接免登录查看），不含任何用户数据。
         // 注意：/apk/download/** 不在拦截范围内——匿名下载接口，供安卓 DownloadManager

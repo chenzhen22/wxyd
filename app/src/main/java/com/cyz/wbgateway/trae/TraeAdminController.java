@@ -8,8 +8,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -76,6 +79,58 @@ public class TraeAdminController {
         if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
         result.setBody(traeProvider.status());
         return result;
+    }
+
+    /* ==================== 个人版扫码登录 ==================== */
+
+    @Autowired
+    private TraePersonalLoginService personalLoginService;
+
+    /** 个人版扫码登录：生成登录 URL（指纹先落盘 + state 注册） */
+    @PostMapping("personal/login")
+    public Result personalLogin(HttpSession session) {
+        Result result = Result.getInstance();
+        if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        try {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("loginUrl", personalLoginService.startLogin());
+            result.setBody(out);
+            log.info("[TRAE] 个人版扫码登录 URL 已生成");
+        } catch (IllegalStateException e) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg(e.getMessage());
+            log.warn("[TRAE] 个人版扫码登录发起失败：{}", e.getMessage());
+        }
+        return result;
+    }
+
+    /**
+     * 个人版扫码回调（TRAE 授权页 redirect 落地）：<b>不做管理员校验</b>——浏览器跳转
+     * 无 Session 上下文保证，靠预置 state（10 分钟有效、单次消费）防伪造。
+     * query 含 token 等秘密：本端点任何日志只打结果，绝无 query 内容。
+     */
+    @GetMapping(value = "personal/callback", produces = "text/html;charset=utf-8")
+    @ResponseBody
+    public String personalCallback(HttpServletRequest request, HttpServletResponse response) {
+        // 原始 query 整串传入，勿经 Spring 参数绑定解码二次破坏
+        String query = request.getQueryString() == null ? "" : request.getQueryString();
+        String fullUrl = request.getRequestURL().toString() + "?" + query;
+        try {
+            personalLoginService.consumeCallback(fullUrl);
+            log.info("[TRAE] 个人版回调成功");
+            return "<html><body style=\"font-family:sans-serif;text-align:center;padding-top:80px;\">"
+                    + "<h2>TRAE 个人版授权成功</h2><p>可关闭此页</p></body></html>";
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
+            log.warn("[TRAE] 个人版回调失败：{}", TraeCredentialStore.brief(msg));
+            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            return "<html><body style=\"font-family:sans-serif;text-align:center;padding-top:80px;\">"
+                    + "<h2>TRAE 授权失败</h2><p>" + htmlEscape(msg) + "</p></body></html>";
+        }
+    }
+
+    private static String htmlEscape(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     /** 手动刷新模型目录 */

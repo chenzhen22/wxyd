@@ -12,6 +12,7 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -48,8 +49,19 @@ public class TraeProvider implements UpstreamProvider {
     @Autowired
     private TraeClient client;
 
+    /** 个人版槽位开关（默认开启；无个人凭据时自动跳过） */
+    @Value("${wxyd.trae.personal.enabled:true}")
+    private boolean personalEnabled;
+
+    /** 最近一次目录构建来源（personal-live / enterprise-live / enterprise-fallback） */
+    private volatile String catalogSourceLabel = "empty";
+
     private volatile TraeCatalog cachedCatalog;
     private volatile long catalogAt;
+
+    boolean isPersonalEnabled() {
+        return personalEnabled;
+    }
 
     @Override
     public String id() {
@@ -66,7 +78,8 @@ public class TraeProvider implements UpstreamProvider {
         return TraeCatalog.PREFIX;
     }
 
-    /** 目录：live 10min + 空结果也缓存 30s（否则每次列模型都打 HTTP）；失败退兜底表 */
+    /** 目录：live 10min + 空结果也缓存 30s（否则每次列模型都打 HTTP）；失败退兜底表。
+     *  双槽单选：先个人槽 live，凭据无效/拉空则企业槽 live，绝不合并两槽目录；仍空退兜底表。 */
     @Override
     public ModelCatalog catalog() {
         TraeCatalog cat = cachedCatalog;
@@ -74,53 +87,78 @@ public class TraeProvider implements UpstreamProvider {
             long ttl = cat.getModels().isEmpty() ? 30_000L : 10 * 60_000L;
             if (System.currentTimeMillis() - catalogAt < ttl) return cat;
         }
-        TraeCredentialStore.Credential cred = null;
-        try {
-            cred = client.credential();
-        } catch (Exception ignore) {
-        }
         TraeCatalog fresh = TraeCatalog.empty();
-        if (cred != null && !cred.accessToken.isEmpty()) {
+        catalogSourceLabel = "empty";
+        // 个人槽优先：凭据存在且 token 非空才尝试，失败/拉空静默落到企业槽
+        if (personalEnabled) {
+            TraeCredentialStore.Credential pcred = null;
             try {
-                JSONObject req = new JSONObject();
-                JSONArray functions = new JSONArray();
-                for (String ch : TraeCatalog.CHANNELS) functions.add(ch);
-                // batch_get_detail_param 请求 functions 集合照 xdpool fetchModelsUncached
-                req.put("functions", functions);
-                req.put("agent_type", "");
-                JSONObject cur = new JSONObject();
-                cur.put("config_name", "");
-                cur.put("is_custom_model", false);
-                req.put("current_config_info", cur);
-                req.put("mode_type", 0);
-                req.put("access_type", 0);
-                req.put("ab_force_vids", "");
-                req.put("ab_autotest_advanced_mode", 0);
-                req.put("show_custom_model", true);
-                Request request = new Request.Builder()
-                        .url(TraeClient.AGENT_HOST + MODELS_PATH)
-                        .post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"),
-                                req.toJSONString()))
-                        .build();
-                for (Map.Entry<String, String> h : TraeClient.soloHeaders(cred, false).entrySet()) {
-                    request = request.newBuilder().header(h.getKey(), h.getValue()).build();
-                }
-                try (Response resp = client.http.newCall(request).execute()) {
-                    String text = resp.body() == null ? "" : resp.body().string();
-                    if (resp.code() >= 200 && resp.code() < 300 && !text.isEmpty()) {
-                        fresh = TraeCatalog.parse(JSON.parseObject(text));
-                    } else {
-                        log.warn("[TRAE] 模型目录拉取失败：HTTP {}", resp.code());
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("[TRAE] 模型目录拉取异常：{}", e.getMessage());
+                pcred = client.credential(TraeClient.Slot.PERSONAL);
+            } catch (Exception ignore) {
+            }
+            if (pcred != null && !pcred.accessToken.isEmpty()) {
+                fresh = pullCatalog(pcred);
+                if (!fresh.getModels().isEmpty()) catalogSourceLabel = "personal-live";
             }
         }
-        if (fresh.getModels().isEmpty()) fresh = TraeCatalog.enterpriseFallback();
+        // 企业槽：个人槽没拿到目录才用
+        if (fresh.getModels().isEmpty()) {
+            TraeCredentialStore.Credential cred = null;
+            try {
+                cred = client.credential(TraeClient.Slot.ENTERPRISE);
+            } catch (Exception ignore) {
+            }
+            if (cred != null && !cred.accessToken.isEmpty()) {
+                fresh = pullCatalog(cred);
+                if (!fresh.getModels().isEmpty()) catalogSourceLabel = "enterprise-live";
+            }
+        }
+        if (fresh.getModels().isEmpty()) {
+            fresh = TraeCatalog.enterpriseFallback();
+            catalogSourceLabel = "enterprise-fallback";
+        }
         cachedCatalog = fresh;
         catalogAt = System.currentTimeMillis();
         return fresh;
+    }
+
+    /** 用指定槽位凭据拉一次 live 目录（请求构造不变，抽出来复用） */
+    private TraeCatalog pullCatalog(TraeCredentialStore.Credential cred) {
+        try {
+            JSONObject req = new JSONObject();
+            JSONArray functions = new JSONArray();
+            for (String ch : TraeCatalog.CHANNELS) functions.add(ch);
+            // batch_get_detail_param 请求 functions 集合照 xdpool fetchModelsUncached
+            req.put("functions", functions);
+            req.put("agent_type", "");
+            JSONObject cur = new JSONObject();
+            cur.put("config_name", "");
+            cur.put("is_custom_model", false);
+            req.put("current_config_info", cur);
+            req.put("mode_type", 0);
+            req.put("access_type", 0);
+            req.put("ab_force_vids", "");
+            req.put("ab_autotest_advanced_mode", 0);
+            req.put("show_custom_model", true);
+            Request request = new Request.Builder()
+                    .url(TraeClient.AGENT_HOST + MODELS_PATH)
+                    .post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"),
+                            req.toJSONString()))
+                    .build();
+            for (Map.Entry<String, String> h : TraeClient.soloHeaders(cred, false).entrySet()) {
+                request = request.newBuilder().header(h.getKey(), h.getValue()).build();
+            }
+            try (Response resp = client.http.newCall(request).execute()) {
+                String text = resp.body() == null ? "" : resp.body().string();
+                if (resp.code() >= 200 && resp.code() < 300 && !text.isEmpty()) {
+                    return TraeCatalog.parse(JSON.parseObject(text));
+                }
+                log.warn("[TRAE] 模型目录拉取失败：HTTP {}", resp.code());
+            }
+        } catch (Exception e) {
+            log.warn("[TRAE] 模型目录拉取异常：{}", e.getMessage());
+        }
+        return TraeCatalog.empty();
     }
 
     /** 手动刷新目录（管理端点用） */
@@ -188,7 +226,7 @@ public class TraeProvider implements UpstreamProvider {
     public Map<String, Object> status() {
         Map<String, Object> out = client.status();
         out.put("models", catalog().ids().size());
-        out.put("catalogSource", catalog().source());
+        out.put("catalogSource", catalogSourceLabel);
         return out;
     }
 
@@ -197,10 +235,6 @@ public class TraeProvider implements UpstreamProvider {
             throws WbUpstreamException {
         if (!client.isEnabled()) {
             throw new WbUpstreamException(WbUpstreamException.KIND_SERVER, 503, "TRAE 未启用");
-        }
-        if (client.refreshTokenDead()) {
-            throw new WbUpstreamException(WbUpstreamException.KIND_SESSION_DEAD, 401,
-                    "登录态失效，请在管理页重新粘贴凭据");
         }
         TraeCatalog cat = (TraeCatalog) catalog();
         // 链里可能是合并目录的展示 id（无前缀，如 glm-5.3）也可能是带前缀的 trae:glm-5.3；
@@ -228,15 +262,62 @@ public class TraeProvider implements UpstreamProvider {
             throw new WbUpstreamException(WbUpstreamException.KIND_NOT_FOUND, 404,
                     "模型不在 TRAE 目录中：" + owned.get(0));
         }
+        // 双槽热备：固定企业→个人顺序，个人槽失败绝不回试企业槽
+        WbUpstreamException last = null;
+        TraeClient.Slot[] slots = {TraeClient.Slot.ENTERPRISE, TraeClient.Slot.PERSONAL};
+        for (int s = 0; s < slots.length; s++) {
+            TraeClient.Slot slot = slots[s];
+            if (slot == TraeClient.Slot.PERSONAL && !personalEnabled) continue;
+            TraeCredentialStore.Credential probe = null;
+            try {
+                probe = client.credential(slot);
+            } catch (Exception ignore) {
+            }
+            if (probe == null) continue;   // 该槽无凭据 → 跳过
+            try {
+                return openSlot(slot, candidates, body, allowModelFallback);
+            } catch (WbUpstreamException e) {
+                last = e;
+                TraeClient.Slot nextSlot = s < slots.length - 1 ? slots[s + 1] : null;
+                boolean hasNext = nextSlot != null
+                        && !(nextSlot == TraeClient.Slot.PERSONAL && !personalEnabled)
+                        && slotCredentialOrNull(nextSlot) != null;
+                if (hasNext && shouldFailover(e)) {
+                    log.warn("[TRAE] {} 槽打开失败（{}），降级到下一槽：{}", slot, e.getKind(), e.getMessage());
+                    continue;
+                }
+                throw e;
+            }
+        }
+        throw last == null
+                ? new WbUpstreamException(WbUpstreamException.KIND_SESSION_DEAD, 401,
+                        "登录态失效，请先在管理页粘贴凭据")
+                : last;
+    }
+
+    /** 读槽位凭据，任何异常归一为 null（槽位探测不抛） */
+    private TraeCredentialStore.Credential slotCredentialOrNull(TraeClient.Slot slot) {
+        try {
+            return client.credential(slot);
+        } catch (Exception ignore) {
+            return null;
+        }
+    }
+
+    /** 单槽候选链：与旧 open() 主体一致，仅把凭据来源换成指定槽位 */
+    private TraeStream openSlot(TraeClient.Slot slot, List<TraeCatalog.ModelInfo> candidates,
+                                JSONObject body, boolean allowModelFallback) throws WbUpstreamException {
         WbUpstreamException last = null;
         for (int i = 0; i < candidates.size(); i++) {
             TraeCatalog.ModelInfo info = candidates.get(i);
             TraeStream stream = null;
             try {
-                TraeCredentialStore.Credential cred = client.credential();
+                TraeCredentialStore.Credential cred = client.credential(slot);
                 if (cred == null) {
                     throw new WbUpstreamException(WbUpstreamException.KIND_SESSION_DEAD, 401,
-                            "登录态失效，请先在管理页粘贴凭据");
+                            slot == TraeClient.Slot.PERSONAL
+                                    ? "个人版未登录，请先在管理页粘贴凭据"
+                                    : "登录态失效，请先在管理页粘贴凭据");
                 }
                 String soloBody = buildBody(body, info);
                 Response resp = postChat(cred, soloBody);
@@ -244,10 +325,10 @@ public class TraeProvider implements UpstreamProvider {
                 if (resp.code() == 401 || resp.code() == 403) {
                     String errText = resp.body() == null ? "" : resp.body().string();
                     resp.close();
-                    if (!refreshedOnce(cred)) {
+                    if (!refreshedOnce(slot)) {
                         throw TraeSseReader.classify(401, errText);
                     }
-                    cred = client.credential();
+                    cred = client.credential(slot);
                     resp = postChat(cred, soloBody);
                 }
                 if (resp.code() < 200 || resp.code() >= 300) {
@@ -284,10 +365,23 @@ public class TraeProvider implements UpstreamProvider {
                 : last;
     }
 
-    /** 401/403 后刷新一次重试；刷新失败抛 SESSION_DEAD */
-    private boolean refreshedOnce(TraeCredentialStore.Credential cred) throws WbUpstreamException {
+    /** 槽间降级判定：仅「换号能救」的失败降级到另一槽；SERVER/CLIENT 换 provider 由网关做 */
+    static boolean shouldFailover(WbUpstreamException e) {
+        String kind = e.getKind();
+        if (WbUpstreamException.KIND_HARD_CREDIT.equals(kind)
+                || WbUpstreamException.KIND_SOFT_RATE.equals(kind)
+                || WbUpstreamException.KIND_SESSION_DEAD.equals(kind)
+                || WbUpstreamException.KIND_NOT_FOUND.equals(kind)) {
+            return true;
+        }
+        String msg = e.getMessage();
+        return msg != null && msg.contains("请先在管理页粘贴凭据");
+    }
+
+    /** 401/403 后刷新指定槽凭据一次重试；刷新失败抛 SESSION_DEAD */
+    private boolean refreshedOnce(TraeClient.Slot slot) throws WbUpstreamException {
         try {
-            client.forceRefresh();
+            client.forceRefresh(slot);
             return true;
         } catch (IllegalStateException e) {
             throw new WbUpstreamException(WbUpstreamException.KIND_SESSION_DEAD, 401, e.getMessage());

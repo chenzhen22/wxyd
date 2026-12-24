@@ -767,11 +767,89 @@
             $.ajax({ url: 'gateway/admin/trae/status', type: 'GET', dataType: 'json', cache: false })
                 .done(function (res) {
                     if (res.errorCode !== '000000') return;
-                    fmtTraeCard(res.body || {});
+                    var b = res.body || {};
+                    fmtTraeCard(b);
+                    fmtPersonalCard(b.personal);
                 });
         }
 
         $('#gwTraeRefresh').off('click').on('click', loadTraeStatus);
+
+        /* ================= TRAE 个人版（扫码登录 + 粘贴降级） ================= */
+
+        function fmtPersonalCheckin(ck) {
+            if (!ck) return '';
+            if (ck.message) return '签到：<span style="color:var(--text-5);">' + esc(ck.message) + '</span>';
+            if (!ck.enabled) return '签到：<span style="color:var(--text-5);">未启用</span>';
+            return '签到：' + (ck.checkedIn
+                ? '<span style="color:#4ade80;">✔ 已签到' + (typeof ck.dailyCredit === 'number' ? '（+' + ck.dailyCredit + ' credits）' : '') + '</span>'
+                : '<span style="color:#e0a800;">今日未签到</span>' + (typeof ck.dailyCredit === 'number' ? '（每日 ' + ck.dailyCredit + ' credits）' : ''));
+        }
+
+        function fmtPersonalCard(p) {
+            var $block = $('#gwTraePersonalBlock');
+            if (!p) { $block.hide(); return; }
+            $block.show();
+            var lines = [];
+            if (!p.enabled) {
+                lines.push('<span style="color:var(--text-5);">个人版通道已禁用（wxyd.trae.personal.enabled=false）</span>');
+            } else if (!p.signedIn) {
+                lines.push('<span style="color:var(--text-5);">⚪ 未登录</span>：点「🌐 扫码登录」新标签页完成 TRAE 个人版授权；扫码不可用时走「降级粘贴凭据」');
+            } else {
+                lines.push('账号：<b>' + esc(p.user || p.uid || '') + '</b>' + (p.uid && p.user !== p.uid ? '（uid ' + esc(p.uid) + '）' : ''));
+                if (p.expiresAtMs) {
+                    var left = p.expiresAtMs - Date.now();
+                    var exp = left > 0 ? '<span style="color:#4ade80;">有效期至 ' + esc(fmtMs(p.expiresAtMs)) + '</span>'
+                        : '<span style="color:#f87171;">⚠ 已过期</span>';
+                    lines.push('令牌：' + exp);
+                } else {
+                    lines.push('令牌：<span style="color:var(--text-5);">有效期未知</span>');
+                }
+                lines.push('可用：' + (p.usable ? '<span style="color:#4ade80;">✔ 可正常调用</span>' : '<span style="color:#f87171;">✘ 不可用</span>')
+                    + (p.refreshable ? ' <span style="color:var(--text-5);font-size:11px;">（支持自动续期）</span>' : ''));
+                if (p.refreshTokenDead) {
+                    lines.push('<span style="color:#f87171;">⛔ refresh_token 已失效，请重新扫码或粘贴</span>'
+                        + (p.refreshError ? '<br><span style="font-size:11px;color:var(--text-5);">' + esc(p.refreshError) + '</span>' : ''));
+                }
+                var ck = fmtPersonalCheckin(p.checkin);
+                if (ck) lines.push(ck);
+            }
+            $('#gwTraePersonalCard').html(lines.join('<br>'));
+        }
+
+        $('#gwTraePersonalScan').off('click').on('click', function () {
+            var $btn = $(this).prop('disabled', true).text('发起中…');
+            postJSON('gateway/admin/trae/personal/login', {}).done(function (res) {
+                $btn.prop('disabled', false).text('🌐 扫码登录');
+                if (res.errorCode !== '000000' || !res.body || !res.body.loginUrl) {
+                    gwAlert(esc(res.errorMsg || '扫码登录发起失败（回调地址未配置？）'));
+                    $('#gwTraePersonalPasteBox').show();
+                    return;
+                }
+                window.open(res.body.loginUrl, '_blank');
+            }).fail(function () {
+                $btn.prop('disabled', false).text('🌐 扫码登录');
+                gwAlert('扫码登录发起失败');
+            });
+        });
+
+        $('#gwTraePersonalPasteBtn').off('click').on('click', function () {
+            $('#gwTraePersonalPasteBox').toggle();
+        });
+
+        $('#gwTraePersonalCredSave').off('click').on('click', function () {
+            var token = $.trim($('#gwTraePersonalCredInput').val() || '');
+            if (!token) { gwAlert('请先粘贴个人版凭据'); return; }
+            postJSON('gateway/admin/trae/personal/credential', { credential: token }).done(function (res) {
+                if (res.errorCode !== '000000') { gwAlert(esc(res.errorMsg || '凭据换取失败')); return; }
+                var b = res.body || {};
+                fmtTraeCard(b);
+                fmtPersonalCard(b.personal);
+                $('#gwTraePersonalCredInput').val('');
+                $('#gwTraePersonalPasteBox').hide();
+                gwAlert('TRAE 个人版凭据已更新');
+            }).fail(function () { gwAlert('凭据换取失败'); });
+        });
 
         $('#gwTraeSaveCred').off('click').on('click', function () {
             var token = prompt('粘贴 TRAE 企业版凭据：IDE 登录回调的整段 URL（最稳）/ 裸 JWT / refresh_token');

@@ -1006,6 +1006,18 @@
                                 <button class="btn-api" id="gwTraeRefresh">刷新状态</button>
                             </div>
                             <div class="mm-note">TRAE 企业版通道：粘贴 IDE 登录回调的<b>整段 URL</b>（含 userJwt 的最稳）、裸 JWT，或 refresh_token——自动识别。企业版模型目录不下发，内置 glm-5.3/Doubao/Kimi/DeepSeek 等企业表。</div>
+                            <div id="gwTraePersonalBlock">
+                                <div style="font-size:12px;font-weight:600;color:var(--text-2);margin:14px 0 6px;">个人版</div>
+                                <div id="gwTraePersonalCard" style="background:var(--glass-3);border:1px solid var(--glass-5);border-radius:10px;padding:12px;font-size:13px;line-height:2;color:var(--text-2);">加载中…</div>
+                                <div class="cert-btn-group" style="margin-top:8px;">
+                                    <button class="btn-main" id="gwTraePersonalScan">🌐 扫码登录</button>
+                                    <button class="btn-api" id="gwTraePersonalPasteBtn">🔑 降级粘贴凭据</button>
+                                </div>
+                                <div class="mm-note" id="gwTraePersonalPasteBox" style="display:none;">
+                                    <textarea id="gwTraePersonalCredInput" rows="3" placeholder="粘贴个人版凭据：回调整段 URL / 裸 JWT / refresh_token（自动识别）" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;margin-bottom:6px;"></textarea>
+                                    <button class="btn-main" id="gwTraePersonalCredSave" style="padding:3px 12px;font-size:12px;">提交个人版凭据</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>

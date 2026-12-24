@@ -5,7 +5,10 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-16（**TRAE 每日自动签到**：TraeCheckinJob
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-24（**TRAE 个人版双槽位接入**：个人版
+> credential-personal.json 独立槽位 + 浏览器扫码登录（一次性 state 10 分钟 + 免 Session 回调 +
+> 粘贴降级，照 xdpool trae-auth.ts）+ 企业→个人热备路由 + 个人版优先目录 + 双槽签到，
+> 见第八节；此前 2026-12-16 **TRAE 每日自动签到**：TraeCheckinJob
 > 9/19 点档 + TraeClient checkin status/claim + xdpool 派生头复刻，企业账号每日 +50 credits
 > 续命 4008 判死；同日**设备形状对齐**（xdpool #278 同步）：新登录 64 hex machineId +
 > 15 位首位非 0 数字 deviceId，旧形状凭证不原地改绑；同日**TRAE 4008 排查记录入档**：
@@ -334,7 +337,7 @@ TTL 5 分钟重扫。
 
 ---
 
-## 八、TRAE（企业版）通道的特殊之处
+## 八、TRAE（企业版 + 个人版双槽位）通道的特殊之处
 
 `trae/` 包，2026-12-03 新增（同日实测打通企业版 glm-5.3 全链路）。单账号**手动凭据**：
 管理员在管理页粘贴凭据（三种形态自动识别：**IDE 登录回调整段 URL**（含 userJwt，最稳）/
@@ -352,6 +355,61 @@ TTL 5 分钟重扫。
 | 模型名形态 | 目录 config_name | **个人目录大驼峰 Doubao 名 4001；小写 `glm-5.3` 实测可通**（真实上游 `ep-…` 端点） |
 | 对话 | 同端点同协议 | 同端点同 SOLO SSE；**必须带全套版本头（X-App-Version-Code 缺了报 4001 binding）**；4011 有时是参数错不是限流（换对模型名即通） |
 | refresh_token 生命周期 | 轮换 | 轮换（一次有效，换新必须回写）；**IDE 回调里的 userJwt.Token 直用 14 天**（payload.data.user_id/tob_tenant_id 可解析 uid/租户） |
+| **wxyd 接入形态** | **个人版=单槽扫码登录 + 粘贴降级**（2026-12-24 起，见下「TRAE 个人版双槽位」） | **企业版=单槽手动粘贴**（2026-12-03 起现状不变） |
+
+### TRAE 个人版双槽位（2026-12-24）
+
+企业租户 4008（tunnel 准入）期间通道全死、只能等月度包刷新——接入**个人版账号做企业版热备**。
+设计照 xdpool `vendor/channel-pack`（trae-auth.ts / trae-product.ts），spec 见
+`docs/superpowers/specs/2026-12-24-trae-personal-design.md`。
+
+**双槽结构（`TraeClient.Slot`）**：
+
+- `ENTERPRISE` = `data/trae/credential.json`（现状不动）；`PERSONAL` = `data/trae/credential-personal.json`（物理隔离，绝互不覆盖）。
+- 无参方法（`credential()`/`refreshTokenDead()`/`forceRefresh()` 等）= **企业兼容层**，一律委托 `Slot.ENTERPRISE`，企业路径行为零变化。
+- 个人槽不走 `ide_user_ent_usage`（企业额度端点对个人槽直接跳过），额度展示用签到 status 接口的余额字段。
+
+**扫码登录流程（`TraePersonalLoginService`）**：
+
+1. `env.properties` 配 `wxyd.trae.personal.callback-base-url`（**留空即禁用扫码登录**，只剩粘贴降级）——不从请求 Host 动态推导（反代/双栈易拼错）。
+2. `POST gateway/admin/trae/personal/login` → 校验 base-url 已配置 → 复用/首次生成个人槽设备指纹并**立即落盘（凭据字段之前）** → 生成一次性 state（32hex，**10 分钟有效、单次消费**）→ 返回登录 URL（管理页新标签页打开）。
+3. 登录 URL = `https://www.trae.cn/authorization`，参数照 xdpool `buildTraeLoginURL`（login_version/auth_from=solo/login_channel=native_ide/plugin_version/client_id/machine_id/device_id/x_* 头参数/login_trace_id=machineId+deviceId 末 16 位）；**state 预置在 auth_callback_url 的 query 里**（`{base}/gateway/admin/trae/personal/callback?state=<32hex>`）——TRAE 回调时会把它的参数追加到该 URL 之后，state 随原 query 回来。**state 依赖 TRAE redirect 保留预置 query，若上游丢弃则扫码显式失败退粘贴**。
+4. TRAE 授权页扫码/手机号登录 → 浏览器打 `GET gateway/admin/trae/personal/callback`（**免管理员 Session**——`WebMvcConfig` excludePathPatterns 放行，靠一次性 state 代替鉴权）→ `parseTraeCallback` 解析 query（refreshToken/userJwt/userInfo 形态全照 xdpool `parseTraeCallbackDetailed`，异常消息不含 query 内容）→ 个人版 Exchange（`api.trae.com.cn`，body 带 ClientID/ClientSecret:"-"）→ GetUserInfo 补 uid/昵称 → 落 personal 槽 → 返回「授权成功」HTML。
+5. **TRAE 授权页对非 localhost 回调是否放行 = 待实测（上线首验）**，实测结果须回写本节。
+
+**设备指纹**：个人槽独立于企业槽；login/start 时先落盘（凭据前），re-login **复用绝不重新生成**（xdpool 每次登录重生成指纹的做法不采纳——换指纹 = token 绑设备 A、请求带设备 B 的风控风险）。
+
+**路由（`TraeProvider.open()`）**：
+
+- 双槽固定顺序 **企业 → 个人**，槽内候选链语义不变（prefetch 首帧照旧）。
+- 槽间降级 kinds（`shouldFailover`）：`hard_credit` / `soft_rate` / `session_dead` / `not_found` / 无凭据（「请先在管理页粘贴凭据」文案匹配）。SERVER/CLIENT 不做槽间降级（换 provider 由网关做）。
+- **个人槽失败绝不回试企业槽**（避免双倍延迟），链尾仍有其它 provider 兜底。
+- `refreshTokenDead` **不再直接判死**：token 可能还活着，仍先试企业槽，失败才落个人槽。
+
+**模型目录（`TraeCatalog`）**：live 拉取**个人版优先**（个人目录返回完整）→ 企业版 live → 企业内置表 `enterpriseFallback()`；**绝不合并**两个账号的目录（避免企业侧 not_found 模型挂链头却恒 404）。`catalogSource` 标 `personal-live` / `enterprise-live` / `enterprise-fallback`。
+
+**回调 userJwt 的 RT 优先语义（2026-12-24 Task 5 变更）**：回调 userJwt 同时含 Token+RefreshToken 时，**RefreshToken 优先走个人版 Exchange**（换取长期可续凭据），Token 仅在无 RT 时兜底 JWT 直用——旧路径是 JWT 直用。粘贴降级（`exchangePersonalInput`）同语义：整段 URL 一律个人路径；裸 RT 先企业 Exchange、RT 失效类错误再个人 Exchange；裸 JWT 个人槽直用。
+
+**签到（`TraeCheckinJob`）**：双槽各签一次（企业槽现状保留）；个人槽受 `wxyd.trae.personal.enabled` 与凭据存在**双闸**，跳过记状态不报错。粘贴降级端点 `POST gateway/admin/trae/credential`（三种形态自动识别，个人版归个人槽）+ 独立个人版端点 `POST gateway/admin/trae/personal/credential`。
+
+**配置项**：
+
+| 配置 | 默认 | 说明 |
+|------|------|------|
+| `wxyd.trae.personal.enabled` | true | 个人槽总开关；false 时登录入口隐藏、路由/签到跳过个人槽 |
+| `wxyd.trae.personal.callback-base-url` | （空） | 扫码登录回调基址；**留空禁用扫码登录**，仅粘贴降级可用 |
+
+**前端**：PC「API 管理 → 积分自动化」TRAE tab 加个人版卡片（扫码登录按钮/状态/签到信息）；H5 `h5-modelmanage.js` 同步。
+
+**管理端点（个人版新增，仅管理员，callback 除外）**：
+
+| 端点 | 用途 |
+|------|------|
+| `POST gateway/admin/trae/personal/login` | 发起扫码登录，返回登录 URL（base-url 未配置时报错提示粘贴降级） |
+| `GET gateway/admin/trae/personal/callback` | 浏览器回调（免管理员 Session，state 单次鉴权），换取并落盘个人版凭据 |
+| `POST gateway/admin/trae/personal/credential` | 粘贴降级（裸 RT/裸 JWT/回调整段 URL） |
+
+status 接口（`GET gateway/admin/trae/status`）返回双槽结构：`{enterprise:{...现状}, personal:{signedIn, uid, user, refreshable, refreshTokenDead, expiresAt, credits, catalog}}` + 顶层兼容字段。
 
 ### 端点与常量（`TraeClient`）
 

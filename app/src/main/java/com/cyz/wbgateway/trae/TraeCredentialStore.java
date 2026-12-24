@@ -14,14 +14,20 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * TRAE 凭据落盘：{@code data/trae/credential.json}（手动粘贴 refresh_token，wxyd 自行
- * Exchange 换取 access_token）。结构与 Qoder device-auth.json 同模式（version/savedAtMs/payload）。
+ * TRAE 凭据落盘：{@code data/trae/credential.json}（企业槽）/ {@code data/trae/credential-personal.json}
+ * （个人槽）。手动粘贴 refresh_token，wxyd 自行 Exchange 换取 access_token。
+ * 结构与 Qoder device-auth.json 同模式（version/savedAtMs/payload）。
  * <p>
  * machineId / deviceId 首次生成后永久复用（设备指纹漂移是上游风控信号，绝不轮换）。
  * refresh_token 属于秘密：本类所有日志不含任何 token 值。
  */
 @Slf4j
 public final class TraeCredentialStore {
+
+    /** 企业槽凭据文件（既有默认） */
+    public static final String DEFAULT_FILE = "credential.json";
+    /** 个人槽凭据文件（个人账号，后续任务使用） */
+    public static final String PERSONAL_FILE = "credential-personal.json";
 
     private TraeCredentialStore() {
     }
@@ -45,7 +51,12 @@ public final class TraeCredentialStore {
     }
 
     static Path storePath() {
-        return Paths.get(System.getProperty("user.dir"), "data", "trae", "credential.json");
+        return storePath(DEFAULT_FILE);
+    }
+
+    /** 指定槽位文件路径（data/trae/{fileName}）；企业槽 = credential.json，个人槽 = credential-personal.json */
+    static Path storePath(String fileName) {
+        return Paths.get(System.getProperty("user.dir"), "data", "trae", fileName);
     }
 
     /**
@@ -57,6 +68,11 @@ public final class TraeCredentialStore {
      * **不原地改绑**——换 device_id 会让旧 token 报 1001，由用户重新粘贴凭据自然换成新形状。
      */
     public static synchronized void save(JSONObject payload) {
+        save(DEFAULT_FILE, payload);
+    }
+
+    /** 带槽位文件名的保存重载；merge 语义与单参版一致（不覆盖已存在的 machineId/deviceId） */
+    public static synchronized void save(String fileName, JSONObject payload) {
         try {
             if (isBlank(payload.getString("machineId"))) payload.put("machineId", randomHex(64));
             if (isBlank(payload.getString("deviceId"))) payload.put("deviceId", randomDeviceId15());
@@ -64,7 +80,7 @@ public final class TraeCredentialStore {
             doc.put("version", 1);
             doc.put("savedAtMs", System.currentTimeMillis());
             doc.put("payload", payload);
-            Path p = storePath();
+            Path p = storePath(fileName);
             Files.createDirectories(p.getParent());
             Path tmp = p.resolveSibling(p.getFileName() + ".tmp");
             Files.write(tmp, doc.toJSONString().getBytes(StandardCharsets.UTF_8));
@@ -76,8 +92,13 @@ public final class TraeCredentialStore {
 
     /** 读凭据 payload（无文件/坏文件返回 null） */
     public static synchronized JSONObject load() {
+        return load(DEFAULT_FILE);
+    }
+
+    /** 带槽位文件名的读取重载（无文件/坏文件返回 null） */
+    public static synchronized JSONObject load(String fileName) {
         try {
-            Path p = storePath();
+            Path p = storePath(fileName);
             if (!Files.exists(p)) return null;
             JSONObject doc = JSONObject.parseObject(new String(Files.readAllBytes(p), StandardCharsets.UTF_8));
             return doc == null ? null : doc.getJSONObject("payload");

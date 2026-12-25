@@ -548,9 +548,15 @@
             '<div id="h5MmTraePersonalBlock">' +
             '<div style="font-size:12px;font-weight:600;color:var(--text-2);margin:10px 0 4px;">个人版</div>' +
             '<div id="h5MmTraePersonalCard" style="background:var(--glass-3);border:1px solid var(--glass-5);border-radius:10px;padding:10px;font-size:12px;line-height:1.9;color:var(--text-2);">加载中…</div>' +
-            '<div style="display:flex;gap:8px;margin-top:8px;">' +
-            '<span class="h5-btn-primary h5-btn-sm" id="h5MmTraePersonalScan">🌐 扫码登录</span>' +
+            '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">' +
+            '<span class="h5-btn-primary h5-btn-sm" id="h5MmTraePersonalCheckin">🎁 立即签到</span>' +
+            '<span class="h5-btn-ghost h5-btn-sm" id="h5MmTraePersonalExtractBtn">📄 IDE 提取（推荐）</span>' +
+            '<span class="h5-btn-ghost h5-btn-sm" id="h5MmTraePersonalScan">🌐 扫码登录</span>' +
             '<span class="h5-btn-ghost h5-btn-sm" id="h5MmTraePersonalPasteBtn">🔑 降级粘贴</span></div>' +
+            '<div id="h5MmTraePersonalExtractBox" style="display:none;margin-top:8px;">' +
+            '<div style="font-size:11px;color:var(--text-5);margin-bottom:6px;">扫码授权已被 TRAE 限制为仅 127.0.0.1 回调。在装有 TRAE IDE 且已登录个人账号的电脑上打开 %APPDATA%\\Trae CN\\User\\globalStorage\\storage.json，把全文粘贴到下面，服务端解密提取（原文即焚、不入日志）。</div>' +
+            '<textarea id="h5MmTraePersonalExtractInput" rows="4" placeholder="粘贴 storage.json 全文……" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;color-scheme:dark;margin-bottom:6px;"></textarea>' +
+            '<span class="h5-btn-primary h5-btn-sm" id="h5MmTraePersonalExtractSave">提取并登录</span></div>' +
             '<div id="h5MmTraePersonalPasteBox" style="display:none;margin-top:8px;">' +
             '<textarea id="h5MmTraePersonalCredInput" rows="3" placeholder="粘贴个人版凭据：回调整段 URL / 裸 JWT / refresh_token" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;color-scheme:dark;margin-bottom:6px;"></textarea>' +
             '<span class="h5-btn-primary h5-btn-sm" id="h5MmTraePersonalCredSave">提交个人版凭据</span></div></div>' +
@@ -691,6 +697,9 @@
                         lines.push('令牌：<span style="color:var(--text-5);">有效期未知</span>');
                     }
                     lines.push('可用：' + (p.usable ? '<span style="color:#4ade80;">✔</span>' : '<span style="color:#f87171;">✘</span>'));
+                    if (typeof p.credits === 'number' && p.credits >= 0) {
+                        lines.push('额度：<b>' + p.credits + '</b> credits');
+                    }
                     if (p.refreshTokenDead) {
                         lines.push('<span style="color:#f87171;">⛔ refresh_token 已失效，请重新扫码或粘贴</span>'
                             + (p.refreshError ? '<br><span style="font-size:11px;color:var(--text-5);">' + esc(p.refreshError) + '</span>' : ''));
@@ -720,6 +729,47 @@
 
             $('#h5MmTraePersonalPasteBtn').off('click').on('click', function () {
                 $('#h5MmTraePersonalPasteBox').toggle();
+            });
+
+            /* 个人版手动签到（幂等） */
+            $('#h5MmTraePersonalCheckin').off('click').on('click', function () {
+                var $btn = $('#h5MmTraePersonalCheckin');
+                $btn.text('签到中…');
+                postJSON('gateway/admin/trae/personal/checkin', {}).done(function (res) {
+                    $btn.text('🎁 立即签到');
+                    if (res.errorCode !== '000000') { toast(res.errorMsg || '签到失败'); return; }
+                    var b = res.body || {};
+                    toast(b.message || '签到完成');
+                    loadTraeStatus();
+                }).fail(function () {
+                    $btn.text('🎁 立即签到');
+                    toast('签到失败');
+                });
+            });
+
+            /* storage.json 提取通道（2026-12-25）：扫码授权被 TRAE 限制为 127.0.0.1 回调后推荐路径 */
+            $('#h5MmTraePersonalExtractBtn').off('click').on('click', function () {
+                $('#h5MmTraePersonalExtractBox').toggle();
+            });
+
+            $('#h5MmTraePersonalExtractSave').off('click').on('click', function () {
+                var text = $('#h5MmTraePersonalExtractInput').val() || '';
+                if (!$.trim(text)) { toast('请先粘贴 storage.json 全文'); return; }
+                var $btn = $('#h5MmTraePersonalExtractSave');
+                $btn.text('提取中…');
+                postJSON('gateway/admin/trae/personal/extract', { storageJson: text }).done(function (res) {
+                    $btn.text('提取并登录');
+                    if (res.errorCode !== '000000') { toast(res.errorMsg || '提取失败'); return; }
+                    var b = res.body || {};
+                    renderTraeStatus(b);
+                    fmtPersonalCard(b.personal);
+                    $('#h5MmTraePersonalExtractInput').val('');
+                    $('#h5MmTraePersonalExtractBox').hide();
+                    toast('TRAE 个人版凭据已从 storage.json 提取并生效');
+                }).fail(function () {
+                    $btn.text('提取并登录');
+                    toast('提取失败');
+                });
             });
 
             $('#h5MmTraePersonalCredSave').off('click').on('click', function () {

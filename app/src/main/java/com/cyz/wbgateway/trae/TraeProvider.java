@@ -176,8 +176,20 @@ public class TraeProvider implements UpstreamProvider {
             c = client.credential();
         } catch (Exception ignore) {
         }
-        if (c == null || client.refreshTokenDead()) return 0;
-        return 1;
+        int n = (c == null || client.refreshTokenDead()) ? 0 : 1;
+        // 个人槽计入池（双槽热备可见性）；个人槽凭据异常不影响企业槽计数
+        if (isPersonalActive()) n += 1;
+        return n;
+    }
+
+    /** 个人槽凭据存在且未死标志（异常归 false） */
+    private boolean isPersonalActive() {
+        try {
+            return client.personalEnabledFlag() && client.credential(TraeClient.Slot.PERSONAL) != null
+                    && !client.refreshTokenDead(TraeClient.Slot.PERSONAL);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override
@@ -199,18 +211,34 @@ public class TraeProvider implements UpstreamProvider {
             c = client.credential();
         } catch (Exception ignore) {
         }
-        if (c == null) return rows;
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", id());
-        row.put("label", "TRAE 企业版 · " + (c.nickname.isEmpty() ? c.uid : c.nickname));
-        row.put("source", "manual");
-        row.put("domain", "");
-        long[] u = client.usage();
-        row.put("credits", u[0] >= 0 ? u[0] : null);
-        row.put("creditsError", u[0] < 0 ? "不限/额度未知" : null);
-        row.put("expiresAtMs", c.expiresAtMs);
-        if (client.refreshTokenDead()) row.put("credentialDeadUntilMs", 1L);
-        rows.add(row);
+        if (c != null) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", id());
+            row.put("label", "TRAE 企业版 · " + (c.nickname.isEmpty() ? c.uid : c.nickname));
+            row.put("source", "manual");
+            row.put("domain", "");
+            long[] u = client.usage();
+            row.put("credits", u[0] >= 0 ? u[0] : null);
+            row.put("creditsError", u[0] < 0 ? "不限/额度未知" : null);
+            row.put("expiresAtMs", c.expiresAtMs);
+            if (client.refreshTokenDead()) row.put("credentialDeadUntilMs", 1L);
+            rows.add(row);
+        }
+        // 个人槽行（2026-12-25 起）：额度走个人版 ide_user_ent_usage
+        if (isPersonalActive()) {
+            try {
+                TraeCredentialStore.Credential pc = client.credential(TraeClient.Slot.PERSONAL);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", id() + "-personal");
+                row.put("label", "TRAE 个人版 · " + (pc.nickname.isEmpty() ? pc.uid : pc.nickname));
+                row.put("source", "storage-extract");
+                row.put("domain", "");
+                row.put("credits", client.personalCredits());
+                row.put("expiresAtMs", pc.expiresAtMs);
+                rows.add(row);
+            } catch (Exception ignore) {
+            }
+        }
         return rows;
     }
 
@@ -291,7 +319,14 @@ public class TraeProvider implements UpstreamProvider {
         }
     }
 
-    /** 单槽候选链：与旧 open() 主体一致，仅把凭据来源换成指定槽位 */
+    /**
+     * 单槽候选链：与旧 open() 主体一致，仅把凭据来源换成指定槽位。
+     * <p>
+     * 2026-12-25 起走 <b>agent v3 通道</b>（create_agent_task）：llm_utils_chat 被上游
+     * 大面积 4011 拦（双槽均中招，xdpool plugins#2204/#2409），agent task 实测 200
+     * （TraeAgentV3 类注释）。带图片的最后一轮 user 消息 task 承载不了（buildTask 返
+     * null）→ 回退 llm_utils_chat 旧通道，让它按既有分类走槽间/网关降级。
+     */
     private TraeStream openSlot(TraeClient.Slot slot, List<TraeCatalog.ModelInfo> candidates,
                                 JSONObject body, boolean allowModelFallback) throws WbUpstreamException {
         WbUpstreamException last = null;
@@ -307,6 +342,14 @@ public class TraeProvider implements UpstreamProvider {
                                     : "登录态失效，请先在管理页粘贴凭据");
                 }
                 String soloBody = buildBody(body, info);
+                // agent v3 通道优先（4011 绕行）；图片请求 task 承载不了才回落旧通道
+                JSONObject openAi = JSONObject.parseObject(soloBody);
+                String baseModel = TraeAgentV3.stripMaxSuffix(info.id, catalogKnownModels());
+                JSONObject task = TraeAgentV3.buildTask(cred, baseModel,
+                        openAi.getJSONArray("messages"), openAi.getJSONArray("tools"), openAi.get("tool_choice"));
+                if (task != null) {
+                    return openAgentV3(slot, cred, task, TraeCatalog.PREFIX + info.id);
+                }
                 Response resp = postChat(cred, soloBody);
                 // 非 2xx：401/403 刷新重试一次；其余按 HTTP 分类
                 if (resp.code() == 401 || resp.code() == 403) {
@@ -350,6 +393,83 @@ public class TraeProvider implements UpstreamProvider {
         throw last == null
                 ? new WbUpstreamException(WbUpstreamException.KIND_SERVER, 503, "TRAE 上游不可用")
                 : last;
+    }
+
+    /**
+     * agent v3 通道：封包 → POST create_agent_task → SSE 转换。
+     * 非 2xx / 非 event-stream：401/403 刷新重试一次，其余按 HTTP 分类抛出（槽间降级语义不变）。
+     */
+    private TraeStream openAgentV3(TraeClient.Slot slot, TraeCredentialStore.Credential cred,
+                                   JSONObject task, String modelId) throws WbUpstreamException {
+        TraeAgentV3.Sealed sealed = TraeAgentV3.seal(task.toJSONString());
+        Response resp = null;
+        try {
+            okhttp3.RequestBody rb = okhttp3.RequestBody.create(
+                    okhttp3.MediaType.parse("application/json; charset=utf-8"), sealed.body);
+            okhttp3.Request.Builder rbld = new okhttp3.Request.Builder()
+                    .url(TraeAgentV3.HOST + TraeAgentV3.PATH)
+                    .post(rb);
+            for (Map.Entry<String, String> h : TraeAgentV3.headers(cred, sealed).entrySet()) {
+                rbld.header(h.getKey(), h.getValue());
+            }
+            resp = client.http.newCall(rbld.build()).execute();
+            if (resp.code() == 401 || resp.code() == 403) {
+                String errText = resp.body() == null ? "" : resp.body().string();
+                resp.close();
+                if (!refreshedOnce(slot)) {
+                    throw TraeSseReader.classify(401, errText);
+                }
+                cred = client.credential(slot);
+                if (cred == null) throw TraeSseReader.classify(401, errText);
+                sealed = TraeAgentV3.seal(task.toJSONString());
+                okhttp3.Request.Builder rb2 = new okhttp3.Request.Builder()
+                        .url(TraeAgentV3.HOST + TraeAgentV3.PATH)
+                        .post(okhttp3.RequestBody.create(
+                                okhttp3.MediaType.parse("application/json; charset=utf-8"), sealed.body));
+                for (Map.Entry<String, String> h : TraeAgentV3.headers(cred, sealed).entrySet()) {
+                    rb2.header(h.getKey(), h.getValue());
+                }
+                resp = client.http.newCall(rb2.build()).execute();
+            }
+            String contentType = resp.header("Content-Type") == null ? "" : resp.header("Content-Type");
+            if (resp.code() < 200 || resp.code() >= 300 || !contentType.toLowerCase().contains("event-stream")) {
+                String errText = resp.body() == null ? "" : resp.body().string();
+                resp.close();
+                throw TraeSseReader.classify(resp.code(), errText);
+            }
+            BufferedReader reader = resp.body() == null ? null
+                    : new BufferedReader(new InputStreamReader(resp.body().byteStream(), StandardCharsets.UTF_8), 8192);
+            JSONArray tools = null;
+            JSONObject taskTools = task.getJSONObject("mcp_tool_list");
+            // declared 集合：OpenAI tools 原名（unwrapCall 用）
+            java.util.Set<String> declared = new java.util.HashSet<>();
+            if (taskTools != null) {
+                for (int i = 0; i < taskTools.size(); i++) {
+                    JSONObject server = taskTools.getJSONObject(i);
+                    JSONArray tl = server == null ? null : server.getJSONArray("tools");
+                    if (tl == null) continue;
+                    for (int j = 0; j < tl.size(); j++) {
+                        JSONObject t = tl.getJSONObject(j);
+                        if (t != null && t.getString("name") != null) declared.add(t.getString("name"));
+                    }
+                }
+            }
+            TraeStream stream = new TraeStream(resp, new TraeAgentV3Stream(reader, new ArrayList<>(declared)), modelId);
+            stream.prefetch();
+            return stream;
+        } catch (WbUpstreamException e) {
+            if (resp != null) resp.close();
+            throw e;
+        } catch (IOException e) {
+            if (resp != null) resp.close();
+            throw new WbUpstreamException(WbUpstreamException.KIND_SERVER, 0,
+                    "读取上游响应失败：" + e.getMessage());
+        }
+    }
+
+    /** 目录已知模型集合（agentV3Model 的 -max 剥离判定） */
+    private java.util.Set<String> catalogKnownModels() {
+        return new java.util.HashSet<>(catalog().ids());
     }
 
     /** 槽间降级判定：仅「换号能救」的失败降级到另一槽；SERVER/CLIENT 换 provider 由网关做 */
@@ -519,11 +639,12 @@ public class TraeProvider implements UpstreamProvider {
 
     /* ==================== 流 ==================== */
 
-    /** SOLO SSE → OpenAI chunk 流；已出字后的错误只能中断（包成 IOException） */
+    /** SOLO/agent-v3 SSE → OpenAI chunk 流；已出字后的错误只能中断（包成 IOException） */
     private static final class TraeStream implements ProviderStream {
 
         private final Response resp;
         private final TraeSseReader reader;
+        private final TraeAgentV3Stream agentV3Reader;
         private final String modelId;
         private final java.util.ArrayDeque<JSONObject> ahead = new java.util.ArrayDeque<>();
         private boolean prefetched;
@@ -531,6 +652,14 @@ public class TraeProvider implements UpstreamProvider {
         TraeStream(Response resp, TraeSseReader reader, String modelId) {
             this.resp = resp;
             this.reader = reader;
+            this.agentV3Reader = null;
+            this.modelId = modelId;
+        }
+
+        TraeStream(Response resp, TraeAgentV3Stream agentV3Reader, String modelId) {
+            this.resp = resp;
+            this.reader = null;
+            this.agentV3Reader = agentV3Reader;
             this.modelId = modelId;
         }
 
@@ -548,7 +677,7 @@ public class TraeProvider implements UpstreamProvider {
             if (prefetched) return;
             prefetched = true;
             try {
-                JSONObject first = reader.next();
+                JSONObject first = reader != null ? reader.next() : agentV3Reader.next();
                 if (first != null) ahead.add(first);
             } catch (IOException e) {
                 throw new WbUpstreamException(WbUpstreamException.KIND_SERVER, 0,
@@ -561,7 +690,11 @@ public class TraeProvider implements UpstreamProvider {
             try {
                 JSONObject c;
                 while ((c = ahead.poll()) != null) onChunk.accept(c);
-                while ((c = reader.next()) != null) onChunk.accept(c);
+                while (true) {
+                    c = reader != null ? reader.next() : agentV3Reader.next();
+                    if (c == null) break;
+                    onChunk.accept(c);
+                }
             } catch (WbUpstreamException e) {
                 // 已进入流式阶段：只能中断，交网关记 usage / 发错误事件
                 throw new IOException(e.getMessage(), e);

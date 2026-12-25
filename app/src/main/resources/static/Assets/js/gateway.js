@@ -807,6 +807,9 @@
                 }
                 lines.push('可用：' + (p.usable ? '<span style="color:#4ade80;">✔ 可正常调用</span>' : '<span style="color:#f87171;">✘ 不可用</span>')
                     + (p.refreshable ? ' <span style="color:var(--text-5);font-size:11px;">（支持自动续期）</span>' : ''));
+                if (typeof p.credits === 'number' && p.credits >= 0) {
+                    lines.push('额度：<b>' + p.credits + '</b> credits');
+                }
                 if (p.refreshTokenDead) {
                     lines.push('<span style="color:#f87171;">⛔ refresh_token 已失效，请重新扫码或粘贴</span>'
                         + (p.refreshError ? '<br><span style="font-size:11px;color:var(--text-5);">' + esc(p.refreshError) + '</span>' : ''));
@@ -835,6 +838,45 @@
 
         $('#gwTraePersonalPasteBtn').off('click').on('click', function () {
             $('#gwTraePersonalPasteBox').toggle();
+        });
+
+        /* 个人版手动签到（幂等，重复领取无副作用） */
+        $('#gwTraePersonalCheckin').off('click').on('click', function () {
+            var $btn = $(this).prop('disabled', true).text('签到中…');
+            postJSON('gateway/admin/trae/personal/checkin', {}).done(function (res) {
+                $btn.prop('disabled', false).text('🎁 立即签到');
+                if (res.errorCode !== '000000') { gwAlert(esc(res.errorMsg || '签到失败')); return; }
+                var b = res.body || {};
+                gwAlert(esc(b.message || '签到完成'));
+                loadTraeStatus();
+            }).fail(function () {
+                $btn.prop('disabled', false).text('🎁 立即签到');
+                gwAlert('签到失败');
+            });
+        });
+
+        /* storage.json 提取通道（2026-12-25）：扫码授权被 TRAE 前端限制为 127.0.0.1 回调后推荐路径 */
+        $('#gwTraePersonalExtractBtn').off('click').on('click', function () {
+            $('#gwTraePersonalExtractBox').toggle();
+        });
+
+        $('#gwTraePersonalExtractSave').off('click').on('click', function () {
+            var text = $('#gwTraePersonalExtractInput').val() || '';
+            if (!$.trim(text)) { gwAlert('请先粘贴 storage.json 全文'); return; }
+            var $btn = $('#gwTraePersonalExtractSave').prop('disabled', true).text('提取中…');
+            postJSON('gateway/admin/trae/personal/extract', { storageJson: text }).done(function (res) {
+                $btn.prop('disabled', false).text('提取并登录');
+                if (res.errorCode !== '000000') { gwAlert(esc(res.errorMsg || '提取失败')); return; }
+                var b = res.body || {};
+                fmtTraeCard(b);
+                fmtPersonalCard(b.personal);
+                $('#gwTraePersonalExtractInput').val('');
+                $('#gwTraePersonalExtractBox').hide();
+                gwAlert('TRAE 个人版凭据已从 storage.json 提取并生效');
+            }).fail(function () {
+                $btn.prop('disabled', false).text('提取并登录');
+                gwAlert('提取失败');
+            });
         });
 
         $('#gwTraePersonalCredSave').off('click').on('click', function () {

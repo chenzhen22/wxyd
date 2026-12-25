@@ -1010,8 +1010,20 @@
                                 <div style="font-size:12px;font-weight:600;color:var(--text-2);margin:14px 0 6px;">个人版</div>
                                 <div id="gwTraePersonalCard" style="background:var(--glass-3);border:1px solid var(--glass-5);border-radius:10px;padding:12px;font-size:13px;line-height:2;color:var(--text-2);">加载中…</div>
                                 <div class="cert-btn-group" style="margin-top:8px;">
+                                    <button class="btn-main" id="gwTraePersonalCheckin">🎁 立即签到</button>
                                     <button class="btn-main" id="gwTraePersonalScan">🌐 扫码登录</button>
+                                    <button class="btn-api" id="gwTraePersonalExtractBtn">📄 从 IDE 提取（推荐）</button>
                                     <button class="btn-api" id="gwTraePersonalPasteBtn">🔑 降级粘贴凭据</button>
+                                </div>
+                                <div class="mm-note" id="gwTraePersonalExtractBox" style="display:none;">
+                                    <div style="font-size:11px;color:var(--text-5);margin-bottom:6px;">
+                                        扫码授权已被 TRAE 前端限制为仅 127.0.0.1 回调（远程服务器收不到），故推荐本通道：
+                                        在<b>装有 TRAE IDE 且已登录个人账号</b>的电脑上，打开
+                                        <b>%APPDATA%\Trae CN\User\globalStorage\storage.json</b>（记事本即可），把<b>全文</b>粘贴到下面。
+                                        服务端解密提取凭据，原文即焚、不入日志。
+                                    </div>
+                                    <textarea id="gwTraePersonalExtractInput" rows="4" placeholder="粘贴 storage.json 全文……" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;margin-bottom:6px;"></textarea>
+                                    <button class="btn-main" id="gwTraePersonalExtractSave" style="padding:3px 12px;font-size:12px;">提取并登录</button>
                                 </div>
                                 <div class="mm-note" id="gwTraePersonalPasteBox" style="display:none;">
                                     <textarea id="gwTraePersonalCredInput" rows="3" placeholder="粘贴个人版凭据：回调整段 URL / 裸 JWT / refresh_token（自动识别）" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;margin-bottom:6px;"></textarea>
@@ -1291,7 +1303,7 @@
 <script src="Assets/js/sqltool.js?v=3" type="text/javascript"></script>
 <script src="Assets/js/sharefile.js?v=4" type="text/javascript"></script>
 <script src="Assets/js/pdftool.js?v=1" type="text/javascript"></script>
-<script src="Assets/js/gateway.js?v=28" type="text/javascript"></script>
+<script src="Assets/js/gateway.js?v=30" type="text/javascript"></script>
 <script src="Assets/js/home.js?v=2" type="text/javascript"></script>
 <script src="Assets/js/batchtask.js?v=4" type="text/javascript"></script>
 <script src="Assets/js/h5-chatbot.js?v=6" type="text/javascript"></script>

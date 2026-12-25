@@ -43,6 +43,8 @@ public class TraeClient {
     /** 企业版 Exchange/用户信息（个人版走 OAUTH_HOST，两者 body 形态不同） */
     public static final String ENT_HOST = "https://console.enterprise.trae.cn";
     public static final String CLIENT_ID = "en1oxy7wnw8j9n";
+    /** 新版真 IDE（3.4.x，PKCE 流）的 client_id——storage.json 提取的 RT 绑定此 client（2026-12-25 实测） */
+    public static final String CLIENT_ID_IDE34 = "ono9krqynydwx5";
     public static final String APP_ID = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8";
     public static final String IDE_VERSION = "0.1.52";
     public static final String IDE_VERSION_CODE = "20260811";
@@ -102,6 +104,16 @@ public class TraeClient {
 
     public boolean isPersonalEnabled() {
         return personalEnabled;
+    }
+
+    /** personalEnabled 别名（Provider 池可见性用，语义同 isPersonalEnabled） */
+    public boolean personalEnabledFlag() {
+        return personalEnabled;
+    }
+
+    /** 个人版资源包余额（实时查，不缓存；失败 -1）——Provider 账号池行展示用 */
+    public long personalCredits() {
+        return personalUsage();
     }
 
     public synchronized boolean refreshTokenDead() {
@@ -343,7 +355,7 @@ public class TraeClient {
             }
             log.info("[TRAE] 企业 Exchange 报 RT 失效类错误，按个人版凭据重试（粘贴降级）");
         }
-        return exchangePersonal(input, "", "");
+        return exchangePersonal(input, "", "", "");
     }
 
     /** 个人版回调 URL：解析 userJwt/refreshToken 后一律走个人版路径（落个人槽） */
@@ -357,14 +369,24 @@ public class TraeClient {
      * 个人版凭据落槽（已解析形态，回调用——解析只在 {@link TraePersonalLoginService#parseTraeCallback}
      * 做一次）：refreshToken 非空走个人版 Exchange；否则 accessToken（userJwt.Token）个人槽 JWT 直用。
      * 调用方保证两者至少一个非空（parseTraeCallback 已校验）。
+     *
+     * @param clientId RT 绑定的 client_id（null/空 = 旧伪造 IDE client）；storage.json 提取传 IDE34 client
      */
     synchronized TraeCredentialStore.Credential ingestPersonalParsed(String refreshToken, String accessToken,
                                                                      String uid, String nickname) {
+        return ingestPersonalParsed(refreshToken, accessToken, uid, nickname, "");
+    }
+
+    /** 带 clientId 的落槽重载（storage.json 提取通道用——RT 绑定新 IDE 的 client） */
+    synchronized TraeCredentialStore.Credential ingestPersonalParsed(String refreshToken, String accessToken,
+                                                                     String uid, String nickname, String clientId) {
         if (!isBlank(refreshToken)) {
-            return exchangePersonal(refreshToken, uid == null ? "" : uid, nickname == null ? "" : nickname);
+            return exchangePersonal(refreshToken, uid == null ? "" : uid, nickname == null ? "" : nickname, clientId);
         }
-        return ingestJwtToSlot(accessToken, Slot.PERSONAL, uid == null ? "" : uid,
+        TraeCredentialStore.Credential c = ingestJwtToSlot(accessToken, Slot.PERSONAL, uid == null ? "" : uid,
                 nickname == null ? "" : nickname, "");
+        if (!isBlank(clientId)) c.clientId = clientId;
+        return c;
     }
 
     /** JWT 直用并落到指定槽位（个人版粘贴/回调用；企业槽入口走 ingestJwt） */
@@ -389,10 +411,13 @@ public class TraeClient {
      * 个人版 Exchange：POST {OAUTH_HOST}/cloudide/api/v3/trae/oauth/ExchangeToken，
      * body {ClientID, ClientSecret:"-", RefreshToken, UserID}；信封 {code:0, Result|Data:{...}}。
      * 成功后 GetUserInfo 补 uid/昵称/手机号/邮箱，落个人槽。
+     *
+     * @param clientId RT 绑定的 client_id（null/空 = 旧伪造 IDE client）。RT 必须用签发它的
+     *                 同一 client 换取，否则报 refresh token is not matched to the client。
      */
-    private TraeCredentialStore.Credential exchangePersonal(String rt, String uid, String nickname) {
+    private TraeCredentialStore.Credential exchangePersonal(String rt, String uid, String nickname, String clientId) {
         JSONObject body = new JSONObject();
-        body.put("ClientID", CLIENT_ID);
+        body.put("ClientID", isBlank(clientId) ? CLIENT_ID : clientId);
         body.put("ClientSecret", "-");
         body.put("RefreshToken", rt);
         body.put("UserID", uid);
@@ -412,6 +437,7 @@ public class TraeClient {
         if (expMs <= 0) expMs = jwtExpMs(token);
         TraeCredentialStore.Credential c = newCredential(token,
                 newRt.isEmpty() ? rt : newRt, expMs, uid, nickname, "");
+        c.clientId = isBlank(clientId) ? CLIENT_ID : clientId;
         c = getUserInfo(c);
         if (c.uid.isEmpty() && !uid.isEmpty()) c.uid = uid;
         if (c.nickname.isEmpty() && !nickname.isEmpty()) c.nickname = nickname;
@@ -548,7 +574,8 @@ public class TraeClient {
         JSONObject body = new JSONObject();
         JSONObject exchange;
         if (slot == Slot.PERSONAL) {
-            body.put("ClientID", CLIENT_ID);
+            // RT 绑定签发时的 client——必须用同一 client 续期（credential 里存了提取来源的 client）
+            body.put("ClientID", isBlank(current.clientId) ? CLIENT_ID : current.clientId);
             body.put("ClientSecret", "-");
             body.put("RefreshToken", current.refreshToken);
             body.put("UserID", current.uid);
@@ -705,7 +732,7 @@ public class TraeClient {
         return out;
     }
 
-    /** 个人槽状态子表：无凭据时 signedIn=false（无凭据相关字段）；不含 credits/usage（个人版无 ide_user_ent_usage） */
+    /** 个人槽状态子表：无凭据时 signedIn=false（无凭据相关字段）。额度/签到实时查询（2026-12-25 起个人版也查 ide_user_ent_usage） */
     private Map<String, Object> personalStatus() {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("enabled", personalEnabled);
@@ -723,6 +750,9 @@ public class TraeClient {
             p.put("expiresAtMs", pc.expiresAtMs);
             p.put("usable", pc.expiresAtMs <= 0 || pc.expiresAtMs > System.currentTimeMillis());
             p.put("refreshable", pc.refreshable() && !pc.refreshToken.startsWith("eyJ"));
+            // 额度：个人版同一端点（api.trae.cn/ide_user_ent_usage）实测可用（2026-12-25，
+            // 返回 新用户福利/每月登录赠送 资源包），headers 用 checkinHeaders 形态而非 soloHeaders
+            p.put("credits", personalUsage());
         }
         p.put("refreshTokenDead", refreshTokenDead(Slot.PERSONAL));
         if (!lastRefreshError(Slot.PERSONAL).isEmpty()) {
@@ -743,6 +773,55 @@ public class TraeClient {
         }
         p.put("checkin", ck);
         return p;
+    }
+
+    /**
+     * 个人版资源包余额（[remaining, -1]；失败 [-1,-1]）：与企业同端点
+     * {UG_HOST}{ENT_USAGE_PATH}，但 headers 用 checkinHeaders（真 IDE 市场头形态——
+     * soloHeaders 的伪造 0.1.52 mac 指纹对个人版账号实测不适用）。不缓存（管理页点开才查）。
+     */
+    private long personalUsage() {
+        try {
+            TraeCredentialStore.Credential c = credential(Slot.PERSONAL);
+            if (c == null) return -1;
+            JSONObject body = new JSONObject();
+            body.put("require_usage", true);
+            body.put("req_source", 2);
+            JSONObject resp = postJson(UG_HOST + ENT_USAGE_PATH, body, checkinHeaders(c));
+            JSONArray packs = resp == null ? null
+                    : resp.getJSONArray("user_entitlement_pack_list") != null
+                    ? resp.getJSONArray("user_entitlement_pack_list")
+                    : resp.getJSONArray("UserEntitlementPackList");
+            long remaining = -1;
+            boolean sawQuota = false;
+            if (packs != null) {
+                long sum = 0;
+                for (int i = 0; i < packs.size(); i++) {
+                    JSONObject pack = packs.getJSONObject(i);
+                    if (pack == null) continue;
+                    JSONObject base = pack.getJSONObject("entitlement_base_info");
+                    if (base == null) base = pack.getJSONObject("EntitlementBaseInfo");
+                    JSONObject quota = base == null ? null
+                            : base.getJSONObject("quota") != null ? base.getJSONObject("quota")
+                            : base.getJSONObject("Quota");
+                    if (quota == null) continue;
+                    long limit = quota.getLongValue("credits_limit");
+                    if (limit <= 0) limit = quota.getLongValue("CreditsLimit");
+                    if (limit <= 0) continue;
+                    sawQuota = true;
+                    JSONObject usageObj = pack.getJSONObject("usage");
+                    if (usageObj == null) usageObj = pack.getJSONObject("Usage");
+                    long used = usageObj == null ? 0 : usageObj.getLongValue("credits_amount");
+                    if (used <= 0 && usageObj != null) used = usageObj.getLongValue("CreditsAmount");
+                    sum += limit - used;
+                }
+                if (sawQuota) remaining = sum;
+            }
+            return remaining;
+        } catch (Exception e) {
+            log.warn("[TRAE] 个人版余额查询失败：{}", TraeCredentialStore.brief(e.getMessage()));
+            return -1;
+        }
     }
 
     /* ==================== HTTP helpers ==================== */

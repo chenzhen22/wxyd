@@ -44,6 +44,12 @@ public final class TraeCredentialStore {
         public String email = "";
         public String machineId = "";
         public String deviceId = "";
+        /**
+         * 个人版 RT 绑定的 client_id（2026-12-25 起）：旧伪造 IDE=CLIENT_ID(en1oxy7wnw8j9n)，
+         * 新版真 IDE（3.4.x PKCE 流）= ono9krqynydwx5。Exchange/续期必须用签发 RT 的同一
+         * client，否则报 refresh token is not matched to the client。空 = 兼容旧凭据（用 CLIENT_ID）。
+         */
+        public String clientId = "";
 
         public boolean refreshable() {
             return refreshToken != null && !refreshToken.isEmpty();
@@ -122,6 +128,7 @@ public final class TraeCredentialStore {
         c.email = text(p, "email");
         c.machineId = text(p, "machineId");
         c.deviceId = text(p, "deviceId");
+        c.clientId = text(p, "clientId");
         return c;
     }
 
@@ -138,6 +145,7 @@ public final class TraeCredentialStore {
         if (!isBlank(c.email)) p.put("email", c.email);
         p.put("machineId", c.machineId);
         p.put("deviceId", c.deviceId);
+        if (!isBlank(c.clientId)) p.put("clientId", c.clientId);
         return p;
     }
 

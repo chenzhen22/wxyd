@@ -5,7 +5,13 @@
 > **改完后必须同步更新本文件**，保持与实际代码一致。详见仓库根 `CLAUDE.md` 的
 > 「文档同步约束」一节。
 >
-> 文档基于 `V4.0` 分支、代码版本截至 2026-12-24（**TRAE 个人版双槽位接入**：个人版
+> 文档基于 `V4.0` 分支、代码版本截至 2026-12-25（**TRAE agent v3 通道**——llm_utils_chat
+> 被上游大面积 4011 拦后 openSlot 默认改走 create_agent_task（AES-GCM 封包+flatten 压缩，
+> 照 xdpool traeAgentV3 移植，图片请求回退旧通道）；**TRAE 个人版：storage.json 提取通道**——
+> 授权页实测确认 solo 浏览器授权硬编码仅允许 127.0.0.1 回调（扫码通道废弃），新增
+> `TraeStorageDecryptService` 解密 TRAE IDE 本机 storage.json 的 iCubeAuthInfo 提取凭据落个人槽
+> （RT 绑真 IDE client_id=ono9krqynydwx5，Credential 新增 clientId 字段）；
+> 此前 2026-12-24 **TRAE 个人版双槽位接入**：个人版
 > credential-personal.json 独立槽位 + 浏览器扫码登录（一次性 state 10 分钟 + 免 Session 回调 +
 > 粘贴降级，照 xdpool trae-auth.ts）+ 企业→个人热备路由 + 个人版优先目录 + 双槽签到，
 > 见第八节；此前 2026-12-16 **TRAE 每日自动签到**：TraeCheckinJob
@@ -375,7 +381,8 @@ TTL 5 分钟重扫。
 2. `POST gateway/admin/trae/personal/login` → 校验 base-url 已配置 → 复用/首次生成个人槽设备指纹并**立即落盘（凭据字段之前）** → 生成一次性 state（32hex，**10 分钟有效、单次消费**）→ 返回登录 URL（管理页新标签页打开）。
 3. 登录 URL = `https://www.trae.cn/authorization`，参数照 xdpool `buildTraeLoginURL`（login_version/auth_from=solo/login_channel=native_ide/plugin_version/client_id/machine_id/device_id/x_* 头参数/login_trace_id=machineId+deviceId 末 16 位）；**state 预置在 auth_callback_url 的 query 里**（`{base}/gateway/admin/trae/personal/callback?state=<32hex>`）——TRAE 回调时会把它的参数追加到该 URL 之后，state 随原 query 回来。**state 依赖 TRAE redirect 保留预置 query，若上游丢弃则扫码显式失败退粘贴**。
 4. TRAE 授权页扫码/手机号登录 → 浏览器打 `GET gateway/admin/trae/personal/callback`（**免管理员 Session**——`WebMvcConfig` excludePathPatterns 放行，靠一次性 state 代替鉴权）→ `parseTraeCallback` 解析 query（refreshToken/userJwt/userInfo 形态全照 xdpool `parseTraeCallbackDetailed`，异常消息不含 query 内容）→ 个人版 Exchange（`api.trae.com.cn`，body 带 ClientID/ClientSecret:"-"）→ GetUserInfo 补 uid/昵称 → 落 personal 槽 → 返回「授权成功」HTML。
-5. **TRAE 授权页对非 localhost 回调是否放行 = 待实测（上线首验）**，实测结果须回写本节。
+5. ~~TRAE 授权页对非 localhost 回调放行：已实测放行（2026-12-24）~~ **结论推翻（2026-12-24，重要）**：反编译 TRAE 授权页前端 bundle（`www.trae.cn` 首页加载的 chunk，solo 授权组件）确认——**solo 授权页挂载时硬编码校验 `auth_callback_url` 必须匹配 `^http://127\.0\.0\.1:(\d+)/authorize$`**（本地回环、固定路径、整串精确匹配，带 query 即失败），不匹配则**不发起任何登录/二维码请求**、直接渲染「登录失败 / 网络错误，请刷新页面重试」失败态（该文案只是失败态的通用兜底，与网络无关）。实测极简参数 / localhost 回调 / 完整参数 / 无回调四种组合**全部同样失败**，且页面全程只调 CheckLogin（探测登录态）。`redirect=1` 可绕过该校验，但那是 IDE 本地进程回传结果的确认页（直接显示假「登录成功」），不是登录入口。**产品语义**：TRAE 个人版（solo）浏览器授权只允许用户本机 IDE/CLI 进程接 `127.0.0.1` 回调（xdpool 正是此形态——本地 Node 进程监听 18080）；远程服务器**结构性不可能**成为该回调的接收方。→ **扫码登录通道废弃不可用**，`personal/login` 端点保留但必然失败；凭据获取走下述「storage.json 提取」或粘贴降级。另实测真机 TRAE IDE 3.4.33（client_id=ono9krqynydwx5，auth_from=trae）走 **PKCE 授权码流**（回调带 authCodeInfo.AuthCode + code_challenge S256，10 分钟有效、verifier 在 IDE 进程内存）——xdpool 对此明确「不支持该流程」（parseTraeCallbackDetailed 的 authCodeFlow 拒绝分支），服务端同样无解。
+5a. **storage.json 提取通道（2026-12-25 新增，当前推荐路径）**：TRAE IDE CN（VS Code fork，D:\Program Files (x86)\Trae CN）把登录态存在 `%APPDATA%/Trae CN/User/globalStorage/storage.json` 的 `iCubeAuthInfo://icube.cloudide` 值里。**加密格式为 IDE 自有实现（非 DPAPI/系统级）**——逆向自安装目录 `resources/app/out/main.js` 的 byteCrypto 模块：`base64(header[6]||salt[32]||AES-128-CBC(PKCS7) 密文)`，header magic `116,99,5,16,0,0`（AES 变体）或 `18,57,32,32,2,3`（AES_PRIVATE 变体），明文=`SHA512(json)[64]||json`+PKCS7 padding（IDE 用 WebCrypto subtle.decrypt 解密——默认自动去 padding 后校验；首版误判 NoPadding 导致校验失败，已修正），key/iv=`SHA512(SHA512(salt)[64]||XOR表[64])` 切 16/16（两套 XOR 表常量照抄 byteCrypto.js，`TraeStorageDecryptService` 内置）。**解密明文实测结构**（顶层扁平）：`{token(JWT), refreshToken, expiredAt, refreshExpiredAt, tokenReleaseAt, userId, uidFusionInfo, host(https://api.trae.cn), userRegion, account{...}}`——refreshExpiredAt 实测至 2027-06（RT 长期有效）。**client 绑定（2026-12-25 实测重要）**：真 IDE 3.4.x 的 RT 绑定它自己的 `client_id=ono9krqynydwx5`（`TraeClient.CLIENT_ID_IDE34`），用旧伪造 IDE client（`en1oxy7wnw8j9n`）Exchange 报 `refresh token is not matched to the client`——故 `Credential`/payload 新增 `clientId` 字段：提取通道落槽记 `CLIENT_ID_IDE34`，`exchangePersonal`/`refresh(PERSONAL)` 一律优先用凭据内 clientId（空则回退 CLIENT_ID 兼容旧凭据）。**Java 实现 `TraeStorageDecryptService`**：`POST gateway/admin/trae/personal/extract`（仅管理员），body `{storageJson: storage.json 全文}`（兼容单行密文），解密→提取 token/refreshToken→RT 优先走 `ingestPersonalParsed` 落个人槽（与扫码回调同一落点），解密原文只在内存流转、不落盘不记日志（日志仅结果与密文长度）。用户操作：文件管理器打开 `%APPDATA%\Trae CN\User\globalStorage\`，把 `storage.json` 内容粘进管理页即可。**注意 IDE 需已登录个人账号**（icube.cloudide 是个人版登录态；`iCubeHostInfo.consoleHost` 若为企业 console 则该 IDE 登录的是企业账号，cloudide 密文仍可解但 RT 按个人版 Exchange 可能失败）。
 
 **设备指纹**：个人槽独立于企业槽；login/start 时先落盘（凭据前），re-login **复用绝不重新生成**（xdpool 每次登录重生成指纹的做法不采纳——换指纹 = token 绑设备 A、请求带设备 B 的风控风险）。
 
@@ -390,14 +397,16 @@ TTL 5 分钟重扫。
 
 **回调 userJwt 的 RT 优先语义（2026-12-24 Task 5 变更）**：回调 userJwt 同时含 Token+RefreshToken 时，**RefreshToken 优先走个人版 Exchange**（换取长期可续凭据），Token 仅在无 RT 时兜底 JWT 直用——旧路径是 JWT 直用。粘贴降级（`exchangePersonalInput`）同语义：整段 URL 一律个人路径；裸 RT 先企业 Exchange、RT 失效类错误再个人 Exchange；裸 JWT 个人槽直用。
 
-**签到（`TraeCheckinJob`）**：双槽各签一次（企业槽现状保留）；个人槽受 `wxyd.trae.personal.enabled` 与凭据存在**双闸**，跳过记状态不报错。粘贴降级端点 `POST gateway/admin/trae/credential`（三种形态自动识别，个人版归个人槽）+ 独立个人版端点 `POST gateway/admin/trae/personal/credential`。
+**agent v3 通道（2026-12-25 起，chat 主链路必读）**：2026-12-21 起 TRAE 上游对 `llm_utils_chat` 大面积判 4011 `access_rejected [U002]`（企业槽与新注册个人槽账号均中招，xdpool plugins#2204/#2409），同一 token 走 TRAE IDE 自己的 `POST https://api5-normal.mchost.guru/api/agent/v3/create_agent_task` 实测 200 并正常回答。`TraeProvider.openSlot` 因此**默认走 agent v3 通道**（`TraeAgentV3` + `TraeAgentV3Stream`，照 xdpool traeAgentV3 / @magpie-community/opencode-trae-auth 0.2.85 移植）：body 用 AES-256-GCM 封（BASE_KEY 前 8B 与随机 8B salt 异或，hex 作 X-Request-Pin；12B nonce；X-Requested-At Unix 秒作 AAD；body=base64(nonce||ct||tag)）；对话压成一段 user_input（flatten：system 另存 raw_rules、assistant tool_calls 内联标注、tool 结果折叠 Tool result 段；**最后一轮 user 带图片 → buildTask 返 null → 回退 llm_utils_chat 旧通道**让既有分类走降级）；工具折叠为单个 client MCP server（mcp_tool_name 必须是 map，列表 400）；config_name/model_name 用基础模型（-max 仅当目录有该独立条目才保留，否则剥——4001）；SSE 事件 thought/output/message=正文与思考增量、tool_call 分片按 id 聚合 + run_mcp 拆包（mergeArgs/unwrapCall）、turn_completion/done 收敛 finish、缺收敛或全无输出按错误抛。请求头照 0.2.85 traeAgentV3Headers 全表（TraeClient/TTNet UA、3.4.38 版本族、Windows 指纹、trace 三件套、Pin/At）。设备形状：15 位 device_id / 64 hex machine_id 原样用，旧形状只派生临时值绝不回写磁盘。**凭据 clientId 不参与 agent v3 鉴权**（AT 直接 Cloud-IDE-JWT 头）。
+
+**签到与额度（2026-12-25 更新）**：`TraeCheckinJob` 双槽各签一次（企业槽现状保留）；个人槽受 `wxyd.trae.personal.enabled` 与凭据存在**双闸**，跳过记状态不报错；新增**个人版手动签到端点** `POST gateway/admin/trae/personal/checkin`（状态查询+领取幂等）。**额度**：个人版同走 `{UG_HOST}{ENT_USAGE_PATH}`（ide_user_ent_usage，2026-12-25 实测个人版可用，返回 新用户福利/每月登录赠送 资源包），但 headers 用 `checkinHeaders`（真 IDE 市场头形态——soloHeaders 的伪造 0.1.52 mac 指纹对个人版账号不适用）；`personalStatus` 带 `credits` 字段，`TraeProvider.accountRows()/usableAccountCount()` 把个人槽计入账号池（label `TRAE 个人版 · uid`，source `storage-extract`）。粘贴降级端点 `POST gateway/admin/trae/credential`（三种形态自动识别，个人版归个人槽）+ 独立个人版端点 `POST gateway/admin/trae/personal/credential`。
 
 **配置项**：
 
 | 配置 | 默认 | 说明 |
 |------|------|------|
 | `wxyd.trae.personal.enabled` | true | 个人槽总开关；false 时登录入口隐藏、路由/签到跳过个人槽 |
-| `wxyd.trae.personal.callback-base-url` | （空） | 扫码登录回调基址；**留空禁用扫码登录**，仅粘贴降级可用 |
+| `wxyd.trae.personal.callback-base-url` | （空） | 扫码登录回调基址；**留空禁用扫码登录**，仅粘贴降级可用。**必须含 `/api` 前缀**（如 `https://wxyd.us.ci/api`），漏了会导致回调 404 |
 
 **前端**：PC「API 管理 → 积分自动化」TRAE tab 加个人版卡片（扫码登录按钮/状态/签到信息）；H5 `h5-modelmanage.js` 同步。
 
@@ -405,11 +414,13 @@ TTL 5 分钟重扫。
 
 | 端点 | 用途 |
 |------|------|
-| `POST gateway/admin/trae/personal/login` | 发起扫码登录，返回登录 URL（base-url 未配置时报错提示粘贴降级） |
-| `GET gateway/admin/trae/personal/callback` | 浏览器回调（免管理员 Session，state 单次鉴权），换取并落盘个人版凭据 |
+| `POST gateway/admin/trae/personal/login` | 发起扫码登录，返回登录 URL（**已废弃不可用**——授权页硬编码仅允许 127.0.0.1 回调，见上第 5 条） |
+| `GET gateway/admin/trae/personal/callback` | 浏览器回调（免管理员 Session，state 单次鉴权），换取并落盘个人版凭据（扫码废弃后实际不可达） |
 | `POST gateway/admin/trae/personal/credential` | 粘贴降级（裸 RT/裸 JWT/回调整段 URL） |
+| `POST gateway/admin/trae/personal/extract` | **storage.json 提取**（2026-12-25）：body `{storageJson}` = TRAE IDE 本机 storage.json 全文，服务端解密 iCubeAuthInfo 取 token 落个人槽，当前推荐 |
+| `POST gateway/admin/trae/personal/checkin` | **个人版手动签到**（2026-12-25）：状态查询+领取幂等；定时 Job 9/19 点档外即时补签 |
 
-status 接口（`GET gateway/admin/trae/status`）返回双槽结构：`{enterprise:{...现状}, personal:{enabled, signedIn, user, uid, expiresAtMs, usable, refreshable, refreshTokenDead, refreshError?, checkin:{enabled, checkedIn, dailyCredit}}}` + 顶层兼容字段（含 `catalogSource`）。
+status 接口（`GET gateway/admin/trae/status`）返回双槽结构：`{enterprise:{...现状}, personal:{enabled, signedIn, user, uid, expiresAtMs, usable, refreshable, refreshTokenDead, refreshError?, credits(2026-12-25 起，个人版实时查), checkin:{enabled, checkedIn, dailyCredit}}}` + 顶层兼容字段（含 `catalogSource`）。
 
 ### 端点与常量（`TraeClient`）
 

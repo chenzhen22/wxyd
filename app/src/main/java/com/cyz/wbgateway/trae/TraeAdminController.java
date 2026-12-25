@@ -1,5 +1,6 @@
 package com.cyz.wbgateway.trae;
 
+import com.alibaba.fastjson2.JSONObject;
 import com.cyz.constant.ErrorEnum;
 import com.cyz.pojo.Result;
 import lombok.extern.slf4j.Slf4j;
@@ -126,6 +127,55 @@ public class TraeAdminController {
     @Autowired
     private TraePersonalLoginService personalLoginService;
 
+    @Autowired
+    private TraeStorageDecryptService storageDecryptService;
+
+    /**
+     * 个人版凭据提取（storage.json 解密通道）：管理员把 TRAE IDE 本机
+     * %APPDATA%/Trae CN/User/globalStorage/storage.json 全文粘贴进来，
+     * 服务端解密 iCubeAuthInfo://icube.cloudide 取 accessToken/refreshToken，
+     * 直接落个人槽（走 ingestPersonalParsed，与扫码回调同一落点）。
+     * 解密原文只在内存流转：不落盘、不写日志（日志仅打结果与密文长度）。
+     */
+    @PostMapping("personal/extract")
+    public Result extractPersonalCredential(@RequestBody(required = false) Result req, HttpSession session) {
+        Result result = Result.getInstance();
+        if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        if (!personalEnabled) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("个人版功能已禁用（wxyd.trae.personal.enabled=false）");
+            return result;
+        }
+        Map<String, Object> body = (req != null && req.getBody() instanceof Map)
+                ? (Map<String, Object>) req.getBody() : new LinkedHashMap<>();
+        String storageText = body.get("storageJson") == null ? "" : String.valueOf(body.get("storageJson"));
+        if (storageText.isEmpty() && body.get("credential") != null) {
+            // 兼容：直接粘贴密文单行（base64）也行
+            storageText = "{\"iCubeAuthInfo://icube.cloudide\":" + String.valueOf(body.get("credential")).trim() + "}";
+        }
+        try {
+            JSONObject userInfo = storageDecryptService.extractCloudideAuth(storageText);
+            JSONObject tokens = storageDecryptService.extractTokens(userInfo);
+            String uid = String.valueOf(tokens.getString("userId"));
+            // RT 来自真 IDE（3.4.x PKCE 流）→ 绑定 IDE34 client；换 token 必须同 client
+            TraeCredentialStore.Credential c = traeClient.ingestPersonalParsed(
+                    tokens.getString("refreshToken"), tokens.getString("accessToken"), uid, "",
+                    TraeClient.CLIENT_ID_IDE34);
+            log.info("[TRAE] 管理员 storage.json 提取个人版凭据成功：uid={} 密文长度={}",
+                    c.uid, storageText.length());
+            result.setBody(traeProvider.status());
+        } catch (IllegalStateException e) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg(e.getMessage());
+            log.warn("[TRAE] storage.json 提取失败：{}", e.getMessage());
+        } catch (Exception e) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("凭据提取失败：" + TraeCredentialStore.brief(e.getMessage()));
+            log.warn("[TRAE] storage.json 提取异常：{}", TraeCredentialStore.brief(e.getMessage()));
+        }
+        return result;
+    }
+
     /** 个人版扫码登录：生成登录 URL（指纹先落盘 + state 注册） */
     @PostMapping("personal/login")
     public Result personalLogin(HttpSession session) {
@@ -176,6 +226,35 @@ public class TraeAdminController {
 
     private static String htmlEscape(String s) {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    /** 个人版手动签到（状态查询 + 领取，幂等）；与定时 Job 同一 TraeClient 链路 */
+    @PostMapping("personal/checkin")
+    public Result personalCheckin(HttpSession session) {
+        Result result = Result.getInstance();
+        if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        Map<String, Object> out = new LinkedHashMap<>();
+        try {
+            TraeClient.CheckinStatus s = traeClient.checkinStatus(TraeClient.Slot.PERSONAL);
+            if (!s.enabled) {
+                out.put("message", "签到活动未开启");
+            } else if (s.checkedIn) {
+                out.put("message", "今日已签（+" + s.dailyCredit + "）");
+                out.put("checkedIn", true);
+            } else {
+                Map<String, Object> r = traeClient.checkinClaim(TraeClient.Slot.PERSONAL);
+                out.put("claim", r);
+                out.put("message", Boolean.TRUE.equals(r.get("ok"))
+                        ? "已领取（+" + s.dailyCredit + "）" : "领取失败：" + r.get("message"));
+                out.put("checkedIn", Boolean.TRUE.equals(r.get("ok")));
+            }
+            log.info("[TRAE] 个人版手动签到：{}", out.get("message"));
+        } catch (Exception e) {
+            out.put("message", "异常：" + TraeCredentialStore.brief(e.getMessage()));
+            log.warn("[TRAE] 个人版手动签到异常：{}", TraeCredentialStore.brief(e.getMessage()));
+        }
+        result.setBody(out);
+        return result;
     }
 
     /** 手动刷新模型目录 */

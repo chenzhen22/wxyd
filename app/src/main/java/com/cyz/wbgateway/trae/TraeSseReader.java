@@ -211,4 +211,22 @@ public class TraeSseReader {
         if (detail.length() > 200) detail = detail.substring(0, 200);
         return new WbUpstreamException(kind, 0, "模型服务 上游失败（HTTP " + httpStatus + "）：" + detail);
     }
+
+    /** SSE error 事件的业务码分类（与 classify 的业务码规则一致；HTTP 层恒 200） */
+    static WbUpstreamException classifyBusiness(String code, String message) {
+        String lower = message == null ? "" : message.toLowerCase();
+        String kind;
+        if ("1005".equals(code) && lower.contains("plan")) {
+            kind = WbUpstreamException.KIND_HARD_CREDIT;
+        } else if ("4008".equals(code) || lower.contains("quota") || "exceeded the quota".equalsIgnoreCase(message)) {
+            kind = WbUpstreamException.KIND_HARD_CREDIT;
+        } else if ("4011".equals(code)) {
+            kind = WbUpstreamException.KIND_SOFT_RATE;
+        } else {
+            kind = WbUpstreamException.KIND_CLIENT;
+        }
+        String detail = (message == null || message.isEmpty() ? "code=" + code : message);
+        if (detail.length() > 300) detail = detail.substring(0, 300);
+        return new WbUpstreamException(kind, 0, "模型服务 上游失败：" + detail);
+    }
 }

@@ -191,7 +191,7 @@ public final class TraeAgentV3 {
         }
         // 最后一轮连续 user 消息之后的部分若含图片 → 承载不了
         int turn = messages.size();
-        while (turn > 0 && "user".equals(messages.getJSONObject(turn - 1).optString("role"))) turn--;
+        while (turn > 0 && "user".equals(roleOf(messages.getJSONObject(turn - 1)))) turn--;
         for (int i = turn; i < messages.size(); i++) {
             if (hasImage(messages.getJSONObject(i))) return null;
         }
@@ -200,7 +200,7 @@ public final class TraeAgentV3 {
         for (int i = 0; i < messages.size(); i++) {
             JSONObject msg = messages.getJSONObject(i);
             if (msg == null) continue;
-            String role = msg.optString("role", "user").toLowerCase();
+            String role = roleOf(msg).toLowerCase();
             JSONArray content = asArray(msg.get("content"));
             if ("system".equals(role) || "developer".equals(role)) {
                 String said = textOf(content);
@@ -209,7 +209,7 @@ public final class TraeAgentV3 {
             }
             if ("user".equals(role)) {
                 // OpenAI 形态：tool 结果是 role=tool 的独立消息（下面分支），user 里只有文本/图片
-                if (hasImage(msg)) return null;
+                // （最后一轮 user 带图已在 turn 扫描整体拒绝；此处历史图片由 textOf 替换占位文案）
                 String said = textOf(content);
                 if (!said.isEmpty()) blocks.add("User: " + said);
                 continue;
@@ -250,6 +250,12 @@ public final class TraeAgentV3 {
         out.put("prompt", String.join("\n\n", blocks));
         out.put("system", String.join("\n\n", system));
         return out;
+    }
+
+    /** role 读取（fastjson2 无 optString）：null/空归 "user" */
+    private static String roleOf(JSONObject msg) {
+        String r = msg == null ? null : msg.getString("role");
+        return r == null || r.isEmpty() ? "user" : r;
     }
 
     /** content 字符串→[{type:text,text}]；其它原样成数组；null→空数组 */

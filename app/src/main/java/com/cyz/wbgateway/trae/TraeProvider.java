@@ -439,8 +439,7 @@ public class TraeProvider implements UpstreamProvider {
             }
             BufferedReader reader = resp.body() == null ? null
                     : new BufferedReader(new InputStreamReader(resp.body().byteStream(), StandardCharsets.UTF_8), 8192);
-            JSONArray tools = null;
-            JSONObject taskTools = task.getJSONObject("mcp_tool_list");
+            JSONArray taskTools = task.getJSONArray("mcp_tool_list");
             // declared 集合：OpenAI tools 原名（unwrapCall 用）
             java.util.Set<String> declared = new java.util.HashSet<>();
             if (taskTools != null) {

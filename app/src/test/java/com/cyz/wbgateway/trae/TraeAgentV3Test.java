@@ -139,10 +139,10 @@ public class TraeAgentV3Test {
         TraeCredentialStore.Credential c = new TraeCredentialStore.Credential();
         c.uid = "123";
         c.deviceId = "100000000000001";   // 15 位
-        c.machineId = "a".repeat(64);     // 64 hex
+        c.machineId = repeat64("a");     // 64 hex
         String[] d = TraeAgentV3.device(c);
         assertEquals("100000000000001", d[0]);
-        assertEquals("a".repeat(64), d[1]);
+        assertEquals(repeat64("a"), d[1]);
     }
 
     @Test
@@ -151,7 +151,7 @@ public class TraeAgentV3Test {
         c.accessToken = "JWT";
         c.uid = "42";
         c.deviceId = "100000000000001";
-        c.machineId = "b".repeat(64);
+        c.machineId = repeat64("b");
         JSONArray msgs = new JSONArray();
         msgs.add(new JSONObject().fluentPut("role", "user").fluentPut("content", "hi"));
         JSONObject task = TraeAgentV3.buildTask(c, "glm-5.3-flash", msgs, null, null);
@@ -207,5 +207,12 @@ public class TraeAgentV3Test {
         JSONObject merged = TraeAgentV3Stream.mergeArgs(pieces);
         assertEquals("hello world", merged.getString("a"));
         assertEquals(1, merged.getIntValue("b"));
+    }
+
+    /** Java 8 无 String.repeat */
+    private static String repeat64(String s) {
+        StringBuilder sb = new StringBuilder(64);
+        for (int i = 0; i < 64; i++) sb.append(s);
+        return sb.toString();
     }
 }

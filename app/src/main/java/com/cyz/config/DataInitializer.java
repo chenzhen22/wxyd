@@ -55,6 +55,7 @@ public class DataInitializer implements ApplicationRunner {
         ensureDayInfoTables();
         ensureWbGatewayTables();
         ensureBatchTaskTable();
+        ensureDubboRequestTable();
         ensureMenuItems();
         int count = mysqlMapper.countUsers();
         if (count > 0) {
@@ -681,6 +682,44 @@ public class DataInitializer implements ApplicationRunner {
             log.info("[INIT] batch_task 表就绪（批次任务：aiAgent 每日 08:00 / dataScan 每 10 分钟 / dayinfoAgent 每日 08:00 触发日报）");
         } catch (Exception e) {
             log.error("[INIT] batch_task 建表/播种失败（请手动执行 sql/V24__batch_task.sql）：{}", e.getMessage());
+        }
+    }
+
+    /**
+     * V29：Dubbo 调用测试工具已保存请求表（按用户隔离，支持目录分组）。
+     * 幂等建表；失败仅提示，可手动建表。
+     */
+    private void ensureDubboRequestTable() {
+        try {
+            Integer cnt = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.TABLES " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME='dubbo_request'",
+                    Integer.class);
+            if (cnt != null && cnt > 0) {
+                log.info("[INIT] dubbo_request 表已存在，跳过建表");
+                return;
+            }
+            jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS `dubbo_request` (" +
+                    "`id` BIGINT NOT NULL AUTO_INCREMENT," +
+                    "`user_id` BIGINT NOT NULL COMMENT '请求属主'," +
+                    "`name` VARCHAR(100) NOT NULL COMMENT '请求名称，同一用户同一目录内唯一'," +
+                    "`folder` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '目录名，空串=根目录（不分组）'," +
+                    "`registry_address` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '注册中心地址'," +
+                    "`service_name` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'Dubbo 服务名'," +
+                    "`version` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '服务版本'," +
+                    "`timeout` INT NOT NULL DEFAULT 30000 COMMENT '超时毫秒'," +
+                    "`interface_name` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '接口全名'," +
+                    "`method_name` VARCHAR(128) NOT NULL DEFAULT '' COMMENT '方法名'," +
+                    "`param_json` MEDIUMTEXT COMMENT '请求参数 JSON 原文'," +
+                    "`create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP," +
+                    "`update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP," +
+                    "PRIMARY KEY (`id`)," +
+                    "UNIQUE KEY `uk_user_folder_name` (`user_id`,`folder`,`name`)," +
+                    "KEY `idx_user` (`user_id`)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Dubbo 调用测试工具已保存请求'");
+            log.info("[INIT] 已执行迁移：创建 dubbo_request 表（Dubbo 调用请求按用户/目录存储）");
+        } catch (Exception e) {
+            log.error("[INIT] dubbo_request 建表失败（请手动建表）：{}", e.getMessage());
         }
     }
 

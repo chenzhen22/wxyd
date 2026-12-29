@@ -9,7 +9,7 @@
     <script src="Assets/js/jquery-3.7.1.min.js" type="text/javascript"></script>
     <script src="Assets/js/api-suffix.js?v=1" type="text/javascript"></script>
     <script src="Assets/js/index.js?v=15" type="text/javascript"></script>
-    <link href="Assets/css/admin.css?v=20261020" rel="stylesheet" type="text/css">
+    <link href="Assets/css/admin.css?v=20261229" rel="stylesheet" type="text/css">
     <!-- 进入页面前先套用已保存主题，避免闪烁 -->
     <script>
         (function () {
@@ -379,11 +379,17 @@
                             <input id="dubboMethodName" type="text" value="execute">
                         </div>
                         <div class="cert-form-row">
+                            <label>目录</label>
+                            <input id="dubboFolder" type="text" list="dubboFolderList" placeholder="留空=根目录，如：信贷/查询类">
+                            <datalist id="dubboFolderList"></datalist>
+                        </div>
+                        <div class="cert-form-row">
                             <label>请求参数 JSON</label>
                             <button class="btn-api" id="dubboFormat" type="button">格式化</button>
                         </div>
+                        <div class="dubbo-hint">提示：reqId 写 <code>$reqId</code>，调用时由后端按规则自动生成（IDC001-{客户端IP}-{时间戳}{随机}）；也可填固定值原样发送。</div>
                         <textarea id="dubboParamJson" class="dubbo-editor" rows="12" spellcheck="false"
-                                  placeholder='{"reqId":"$reqId","dataMap":{"provinceCode":"44"}}  &lt;-- reqId 写 $reqId 由后端按规则生成'></textarea>
+                                  placeholder='{"reqId":"$reqId","dataMap":{"provinceCode":"44"}}'></textarea>
                         <div class="cert-btn-group">
                             <button class="btn-main" id="dubboSave" type="button">保存</button>
                             <button class="btn-main" id="dubboInvoke" type="button">调用</button>
@@ -1298,7 +1304,7 @@
 <script src="Assets/js/patrol.js?v=4" type="text/javascript"></script>
 <script src="Assets/js/loginlog.js?v=2" type="text/javascript"></script>
 <script src="Assets/js/appversion.js?v=1" type="text/javascript"></script>
-<script src="Assets/js/dubbo.js?v=5" type="text/javascript"></script>
+<script src="Assets/js/dubbo.js?v=6" type="text/javascript"></script>
 <script src="Assets/js/archive.js?v=3" type="text/javascript"></script>
 <script src="Assets/js/sqltool.js?v=3" type="text/javascript"></script>
 <script src="Assets/js/sharefile.js?v=4" type="text/javascript"></script>

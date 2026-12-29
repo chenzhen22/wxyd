@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cyz.mapper.mysqlMapper.DubboRequestMapper">
+
+	<sql id="cols">
+		`id`,`user_id`,`name`,`folder`,`registry_address`,`service_name`,`version`,`timeout`,
+		`interface_name`,`method_name`,`param_json`,
+		date_format(`create_time`,'%Y-%m-%d %H:%i') as `create_time`,
+		date_format(`update_time`,'%Y-%m-%d %H:%i') as `update_time`
+	</sql>
+
+	<select id="listByUser" resultType="com.cyz.dubbo.model.DubboRequest">
+		select <include refid="cols"/> from `dubbo_request`
+		where `user_id`=#{userId}
+		order by `folder` asc, `update_time` desc
+	</select>
+
+	<select id="getById" resultType="com.cyz.dubbo.model.DubboRequest">
+		select <include refid="cols"/> from `dubbo_request` where `id`=#{id}
+	</select>
+
+	<select id="getByUserFolderName" resultType="com.cyz.dubbo.model.DubboRequest">
+		select <include refid="cols"/> from `dubbo_request`
+		where `user_id`=#{userId} and `folder`=#{folder} and `name`=#{name}
+	</select>
+
+	<insert id="insert" parameterType="com.cyz.dubbo.model.DubboRequest" useGeneratedKeys="true" keyProperty="id">
+		insert into `dubbo_request`
+			(`user_id`,`name`,`folder`,`registry_address`,`service_name`,`version`,`timeout`,
+			 `interface_name`,`method_name`,`param_json`)
+		values
+			(#{userId},#{name},#{folder},#{registryAddress},#{serviceName},#{version},#{timeout},
+			 #{interfaceName},#{methodName},#{paramJson})
+	</insert>
+
+	<update id="update" parameterType="com.cyz.dubbo.model.DubboRequest">
+		update `dubbo_request` set
+			`name`=#{name}, `folder`=#{folder}, `registry_address`=#{registryAddress},
+			`service_name`=#{serviceName}, `version`=#{version}, `timeout`=#{timeout},
+			`interface_name`=#{interfaceName}, `method_name`=#{methodName}, `param_json`=#{paramJson}
+		where `id`=#{id} and `user_id`=#{userId}
+	</update>
+
+	<delete id="delete">
+		delete from `dubbo_request` where `id`=#{id} and `user_id`=#{userId}
+	</delete>
+
+	<update id="renameFolder">
+		update `dubbo_request` set `folder`=#{newFolder}
+		where `user_id`=#{userId} and `folder`=#{oldFolder}
+	</update>
+
+	<update id="moveFolderToRoot">
+		update `dubbo_request` set `folder`=''
+		where `user_id`=#{userId} and `folder`=#{folder}
+	</update>
+</mapper>

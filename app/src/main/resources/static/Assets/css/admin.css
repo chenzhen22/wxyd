@@ -1129,6 +1129,45 @@ select option { background: var(--select-bg); color: var(--select-fg); }
 .dubbo-list li a:hover { color: var(--accent); }
 .dubbo-mini { padding: 2px 8px !important; font-size: 12px !important; }
 
+/* 目录树：目录节点 + 子请求缩进，collapsed 隐藏子级 */
+.dubbo-folder { display: block; padding: 6px 10px; }
+.dubbo-folder .dubbo-folder-arrow {
+    width: 16px;
+    flex: none;
+    color: var(--text-5);
+    cursor: pointer;
+    font-size: 12px;
+    user-select: none;
+}
+.dubbo-folder .dubbo-folder-name { flex: 1; font-weight: 600; }
+.dubbo-folder .dubbo-folder-name, .dubbo-folder .dubbo-folder-arrow { display: inline-block; vertical-align: middle; }
+.dubbo-folder-children { list-style: none; margin: 4px 0 0; padding: 0 0 0 18px; }
+.dubbo-folder.collapsed .dubbo-folder-children { display: none; }
+.dubbo-folder .dubbo-mini { visibility: hidden; }
+.dubbo-folder:hover .dubbo-mini { visibility: visible; }
+.dubbo-list li.dubbo-sub { padding-left: 30px; }
+.dubbo-list li.dubbo-empty { color: var(--text-5); font-size: 12px; justify-content: center; }
+/* 请求行的小按钮沿用 hover 显示，避免列表拥挤 */
+.dubbo-list li .dubbo-mini { visibility: hidden; }
+.dubbo-list li:hover .dubbo-mini { visibility: visible; }
+
+.dubbo-hint {
+    margin: -6px 0 8px;
+    padding: 8px 12px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-4);
+    background: var(--glass-2);
+    border: 1px solid var(--border-1);
+    border-radius: 8px;
+}
+.dubbo-hint code {
+    color: var(--accent);
+    background: var(--glass-5);
+    padding: 1px 5px;
+    border-radius: 4px;
+}
+
 .dubbo-main {
     flex: 1;
     overflow-y: auto;

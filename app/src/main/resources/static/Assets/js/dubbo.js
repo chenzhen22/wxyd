@@ -162,6 +162,25 @@ var DubboTool = (function ($) {
         gid('dubboError').textContent = msg || '';
     }
 
+    /**
+     * 项目默认风格的输入弹框（替代原生 prompt）。
+     * dubboPrompt('输入新名称：', '默认值', function(value) { ... })；
+     * 取消/关闭不回调，确认回调 trim 后的非空值。
+     */
+    var _promptCb = null;
+    function dubboPrompt(title, defVal, cb) {
+        _promptCb = cb;
+        gid('dubboPromptTitle').textContent = title || '提示';
+        gid('dubboPromptInput').value = defVal || '';
+        $('#dubboPromptModal').show();
+        var input = gid('dubboPromptInput');
+        setTimeout(function () { input.focus(); input.select(); }, 50);
+    }
+    function closePromptModal() {
+        $('#dubboPromptModal').hide();
+        _promptCb = null;
+    }
+
     function showResult(cr) {
         gid('dubboCost').textContent = '(' + cr.costMs + ' ms)';
         gid('dubboResult').textContent = cr.success ? JSON.stringify(cr.response, null, 2) : '';
@@ -197,13 +216,16 @@ var DubboTool = (function ($) {
         li.className = 'dubbo-folder';
         li.setAttribute('data-folder', folder);
         if (collapsed[folder]) { li.classList.add('collapsed'); }
+        // 头部行（flex）：箭头 + 目录名 + 操作按钮；子请求列表独立在下，避免被父级 flex 横排
+        var head = document.createElement('div');
+        head.className = 'dubbo-folder-head';
         var arrow = document.createElement('span');
         arrow.className = 'dubbo-folder-arrow';
         arrow.textContent = collapsed[folder] ? '▸' : '▾';
         arrow.addEventListener('click', function (e) { e.stopPropagation(); toggleFolder(folder, li); });
         var label = document.createElement('a');
         label.className = 'dubbo-folder-name';
-        label.textContent = '📁 ' + folder + '（' + children.length + '）';
+        label.textContent = '📁 ' + folder;
         label.href = 'javascript:void(0)';
         label.title = '双击折叠/展开';
         // 双击折叠/展开（需求指定）；阻止双击选中文本
@@ -220,13 +242,14 @@ var DubboTool = (function ($) {
         del.className = 'btn-del dubbo-mini';
         del.title = '删除目录（目录下请求回落根目录）';
         del.addEventListener('click', function (e) { e.stopPropagation(); deleteFolder(folder); });
-        li.appendChild(arrow);
-        li.appendChild(label);
-        li.appendChild(rn);
-        li.appendChild(del);
+        head.appendChild(arrow);
+        head.appendChild(label);
+        head.appendChild(rn);
+        head.appendChild(del);
         var ul = document.createElement('ul');
         ul.className = 'dubbo-folder-children';
         children.forEach(function (cfg) { ul.appendChild(requestItem(cfg)); });
+        li.appendChild(head);
         li.appendChild(ul);
         return li;
     }
@@ -300,11 +323,19 @@ var DubboTool = (function ($) {
     function saveConfig() {
         var cfg = readForm();
         if (!cfg.name) { showError('请填写名称'); return; }
+        // 防误覆盖：名称或目录与已加载请求不一致 → 视为新请求（改名请用「改名」按钮），
+        // 否则在别的请求上改名字保存会悄悄把原请求整个覆盖掉
+        var loaded = cfg.id ? requests.filter(function (c) { return c.id === cfg.id; })[0] : null;
+        if (cfg.id && loaded && (loaded.name !== cfg.name || (loaded.folder || '') !== cfg.folder)) {
+            cfg.id = null;
+        }
         if (isNameTaken(cfg.name, cfg.folder, cfg.id)) {
             var hint = cfg.folder ? ('目录「' + cfg.folder + '」下已存在：' + cfg.name) : ('已存在同名请求：' + cfg.name);
-            var newName = prompt(hint + '\n请输入新名称：', cfg.name + '-副本');
-            if (!newName || !newName.trim()) { showError('已取消保存'); return; }
-            gid('dubboName').value = cfg.name = newName.trim();
+            dubboPrompt(hint + '，请输入新名称：', cfg.name + '-副本', function (newName) {
+                gid('dubboName').value = cfg.name = newName;
+                saveConfig();
+            });
+            return;
         }
         $("#loadingMsg").text("正在保存…");
         loading(true);
@@ -334,17 +365,17 @@ var DubboTool = (function ($) {
     function renameConfig(id) {
         var cfg = requests.filter(function (c) { return c.id === id; })[0];
         if (!cfg) { return; }
-        var newName = prompt('输入新名称：', cfg.name || '');
-        if (!newName || !newName.trim()) { return; }
-        cfg = $.extend({}, sanitize(cfg), { id: id, name: newName.trim() });
-        postApi('dubbo/requests/save', cfg, function (saved) {
-            if (saved) {
-                upsertLocal(saved);
-                if (currentId === id) { fillForm(saved); }
-            }
-            refreshList();
-            clearResult();
-        }, function (msg) { showError(msg || '改名失败'); });
+        dubboPrompt('输入新名称：', cfg.name || '', function (newName) {
+            cfg = $.extend({}, sanitize(cfg), { id: id, name: newName });
+            postApi('dubbo/requests/save', cfg, function (saved) {
+                if (saved) {
+                    upsertLocal(saved);
+                    if (currentId === id) { fillForm(saved); }
+                }
+                refreshList();
+                clearResult();
+            }, function (msg) { showError(msg || '改名失败'); });
+        });
     }
 
     function deleteConfig(id) {
@@ -361,12 +392,12 @@ var DubboTool = (function ($) {
     /* ---------------- 目录操作 ---------------- */
 
     function renameFolder(folder) {
-        var newName = prompt('输入目录新名称：', folder);
-        if (!newName || !newName.trim() || newName.trim() === folder) { return; }
-        postApi('dubbo/folders/rename', { old: folder, new: newName.trim() }, function () {
-            if (collapsed[folder]) { delete collapsed[folder]; collapsed[newName.trim()] = true; saveCollapsed(); }
-            loadRequests();
-        }, function (msg) { showError(msg || '目录改名失败'); });
+        dubboPrompt('输入目录新名称：', folder, function (newName) {
+            postApi('dubbo/folders/rename', { old: folder, new: newName }, function () {
+                if (collapsed[folder]) { delete collapsed[folder]; collapsed[newName] = true; saveCollapsed(); }
+                loadRequests();
+            }, function (msg) { showError(msg || '目录改名失败'); });
+        });
     }
 
     function deleteFolder(folder) {
@@ -514,6 +545,19 @@ var DubboTool = (function ($) {
 
     function init() {
         collapsed = loadCollapsed();
+        // 输入弹框（项目默认风格）：确认/取消/关闭 + 回车提交
+        $('#dubboPromptOk').click(function () {
+            var v = gid('dubboPromptInput').value.trim();
+            if (!v) { return; }
+            var cb = _promptCb;
+            closePromptModal();
+            if (cb) { cb(v); }
+        });
+        $('#dubboPromptCancel').click(closePromptModal);
+        $('#dubboPromptClose').click(closePromptModal);
+        $('#dubboPromptInput').keydown(function (e) {
+            if (e.key === 'Enter') { $('#dubboPromptOk').click(); }
+        });
         gid('dubboNew').addEventListener('click', newRequest);
         gid('dubboSave').addEventListener('click', saveConfig);
         gid('dubboInvokeTop').addEventListener('click', invoke);

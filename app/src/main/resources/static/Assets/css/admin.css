@@ -1129,8 +1129,10 @@ select option { background: var(--select-bg); color: var(--select-fg); }
 .dubbo-list li a:hover { color: var(--accent); }
 .dubbo-mini { padding: 2px 8px !important; font-size: 12px !important; }
 
-/* 目录树：目录节点 + 子请求缩进，collapsed 隐藏子级 */
-.dubbo-folder { display: block; padding: 6px 10px; }
+/* 目录树：目录节点 + 子请求缩进，collapsed 隐藏子级。
+   用 li.dubbo-folder 提高优先级，覆盖 .dubbo-list li 的 flex（否则子列表会被横排进目录行） */
+.dubbo-list li.dubbo-folder { display: block; padding: 6px 10px; }
+.dubbo-folder .dubbo-folder-head { display: flex; align-items: center; gap: 4px; }
 .dubbo-folder .dubbo-folder-arrow {
     width: 16px;
     flex: none;
@@ -1140,7 +1142,6 @@ select option { background: var(--select-bg); color: var(--select-fg); }
     user-select: none;
 }
 .dubbo-folder .dubbo-folder-name { flex: 1; font-weight: 600; }
-.dubbo-folder .dubbo-folder-name, .dubbo-folder .dubbo-folder-arrow { display: inline-block; vertical-align: middle; }
 .dubbo-folder-children { list-style: none; margin: 4px 0 0; padding: 0 0 0 18px; }
 .dubbo-folder.collapsed .dubbo-folder-children { display: none; }
 .dubbo-folder .dubbo-mini { visibility: hidden; }

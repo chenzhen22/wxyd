@@ -157,10 +157,23 @@ public class TraeAdminController {
             JSONObject userInfo = storageDecryptService.extractCloudideAuth(storageText);
             JSONObject tokens = storageDecryptService.extractTokens(userInfo);
             String uid = String.valueOf(tokens.getString("userId"));
-            // RT 来自真 IDE（3.4.x PKCE 流）→ 绑定 IDE34 client；换 token 必须同 client
-            TraeCredentialStore.Credential c = traeClient.ingestPersonalParsed(
-                    tokens.getString("refreshToken"), tokens.getString("accessToken"), uid, "",
-                    TraeClient.CLIENT_ID_IDE34);
+            boolean directJwt = Boolean.TRUE.equals(body.get("directJwt"))
+                    || "true".equalsIgnoreCase(String.valueOf(body.get("directJwt")));
+            TraeCredentialStore.Credential c;
+            if (directJwt) {
+                // JWT 直用（跳过 Exchange 轮换）：实测 Exchange 轮换出的 AT 触发 U002 风控，
+                // IDE 原始 token 走 agent v3 曾 200。同时保留 RT 供后续续期兜底。
+                c = traeClient.ingestPersonalParsed("", tokens.getString("accessToken"), uid, "",
+                        TraeClient.CLIENT_ID_IDE34);
+                c.refreshToken = tokens.getString("refreshToken");
+                TraeCredentialStore.save(TraeCredentialStore.PERSONAL_FILE, TraeCredentialStore.toPayload(c));
+                log.info("[TRAE] 管理员 storage.json 提取（JWT 直用不轮换）：uid={}", c.uid);
+            } else {
+                // RT 来自真 IDE（3.4.x PKCE 流）→ 绑定 IDE34 client；换 token 必须同 client
+                c = traeClient.ingestPersonalParsed(
+                        tokens.getString("refreshToken"), tokens.getString("accessToken"), uid, "",
+                        TraeClient.CLIENT_ID_IDE34);
+            }
             log.info("[TRAE] 管理员 storage.json 提取个人版凭据成功：uid={} 密文长度={}",
                     c.uid, storageText.length());
             result.setBody(traeProvider.status());

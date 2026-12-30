@@ -413,6 +413,7 @@ public class TraeProvider implements UpstreamProvider {
                 rbld.header(h.getKey(), h.getValue());
             }
             resp = client.http.newCall(rbld.build()).execute();
+            log.info("[TRAE] agent v3 通道（{}）：model={} HTTP={}", slot, modelId, resp.code());
             if (resp.code() == 401 || resp.code() == 403) {
                 String errText = resp.body() == null ? "" : resp.body().string();
                 resp.close();

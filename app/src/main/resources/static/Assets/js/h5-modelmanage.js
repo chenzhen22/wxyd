@@ -556,6 +556,7 @@
             '<div id="h5MmTraePersonalExtractBox" style="display:none;margin-top:8px;">' +
             '<div style="font-size:11px;color:var(--text-5);margin-bottom:6px;">扫码授权已被 TRAE 限制为仅 127.0.0.1 回调。在装有 TRAE IDE 且已登录个人账号的电脑上打开 %APPDATA%\\Trae CN\\User\\globalStorage\\storage.json，把全文粘贴到下面，服务端解密提取（原文即焚、不入日志）。</div>' +
             '<textarea id="h5MmTraePersonalExtractInput" rows="4" placeholder="粘贴 storage.json 全文……" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;color-scheme:dark;margin-bottom:6px;"></textarea>' +
+            '<label style="font-size:11px;color:var(--text-2);margin-right:8px;"><input type="checkbox" id="h5MmTraePersonalDirectJwt"> JWT 直用（跳过轮换）</label>' +
             '<span class="h5-btn-primary h5-btn-sm" id="h5MmTraePersonalExtractSave">提取并登录</span></div>' +
             '<div id="h5MmTraePersonalPasteBox" style="display:none;margin-top:8px;">' +
             '<textarea id="h5MmTraePersonalCredInput" rows="3" placeholder="粘贴个人版凭据：回调整段 URL / 裸 JWT / refresh_token" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;color-scheme:dark;margin-bottom:6px;"></textarea>' +
@@ -757,7 +758,8 @@
                 if (!$.trim(text)) { toast('请先粘贴 storage.json 全文'); return; }
                 var $btn = $('#h5MmTraePersonalExtractSave');
                 $btn.text('提取中…');
-                postJSON('gateway/admin/trae/personal/extract', { storageJson: text }).done(function (res) {
+                var directJwt = $('#h5MmTraePersonalDirectJwt').is(':checked');
+                postJSON('gateway/admin/trae/personal/extract', { storageJson: text, directJwt: directJwt }).done(function (res) {
                     $btn.text('提取并登录');
                     if (res.errorCode !== '000000') { toast(res.errorMsg || '提取失败'); return; }
                     var b = res.body || {};
@@ -765,7 +767,7 @@
                     fmtPersonalCard(b.personal);
                     $('#h5MmTraePersonalExtractInput').val('');
                     $('#h5MmTraePersonalExtractBox').hide();
-                    toast('TRAE 个人版凭据已从 storage.json 提取并生效');
+                    toast('TRAE 个人版凭据已从 storage.json 提取并生效' + (directJwt ? '（JWT 直用）' : ''));
                 }).fail(function () {
                     $btn.text('提取并登录');
                     toast('提取失败');

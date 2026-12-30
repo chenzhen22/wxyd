@@ -864,7 +864,8 @@
             var text = $('#gwTraePersonalExtractInput').val() || '';
             if (!$.trim(text)) { gwAlert('请先粘贴 storage.json 全文'); return; }
             var $btn = $('#gwTraePersonalExtractSave').prop('disabled', true).text('提取中…');
-            postJSON('gateway/admin/trae/personal/extract', { storageJson: text }).done(function (res) {
+            var directJwt = $('#gwTraePersonalDirectJwt').is(':checked');
+            postJSON('gateway/admin/trae/personal/extract', { storageJson: text, directJwt: directJwt }).done(function (res) {
                 $btn.prop('disabled', false).text('提取并登录');
                 if (res.errorCode !== '000000') { gwAlert(esc(res.errorMsg || '提取失败')); return; }
                 var b = res.body || {};
@@ -872,7 +873,7 @@
                 fmtPersonalCard(b.personal);
                 $('#gwTraePersonalExtractInput').val('');
                 $('#gwTraePersonalExtractBox').hide();
-                gwAlert('TRAE 个人版凭据已从 storage.json 提取并生效');
+                gwAlert('TRAE 个人版凭据已从 storage.json 提取并生效' + (directJwt ? '（JWT 直用）' : ''));
             }).fail(function () {
                 $btn.prop('disabled', false).text('提取并登录');
                 gwAlert('提取失败');

@@ -1387,6 +1387,60 @@
         }, 60);
     }
 
+    // ===================== 文件上传 / 下载（等价 rz / sz） =====================
+
+    function termWriteLine(text, color) {
+        if (term) {
+            term.writeln(color ? ('\u001b[' + color + 'm' + text + '\u001b[0m') : text);
+        }
+    }
+
+    function uploadFiles(files) {
+        if (!files || !files.length) return;
+        var list = Array.prototype.slice.call(files);
+        termWriteLine('[upload] 开始上传 ' + list.length + ' 个文件…', '33');
+        var done = 0, fail = 0;
+        list.forEach(function (f) {
+            var fd = new FormData();
+            fd.append('file', f, f.name);
+            $.ajax({
+                url: 'ops/upload', type: 'post', data: fd,
+                processData: false, contentType: false, dataType: 'json',
+                success: function (res) {
+                    done++;
+                    if (res && res.errorCode === '000000') {
+                        termWriteLine('[upload] ' + f.name + ' → ' + (res.body && res.body.path || '?'), '32');
+                    } else {
+                        fail++;
+                        termWriteLine('[upload] ' + f.name + ' 失败：' + ((res && res.errorMsg) || '未知错误'), '31');
+                    }
+                    if (done + fail >= list.length) finishUpload();
+                },
+                error: function (xhr) {
+                    done++;
+                    fail++;
+                    termWriteLine('[upload] ' + f.name + ' 失败：' + (xhr.statusText || '网络错误'), '31');
+                    if (done + fail >= list.length) finishUpload();
+                }
+            });
+        });
+        function finishUpload() {
+            if (fail > 0) toast('上传完成：' + (done - fail) + ' 成功 / ' + fail + ' 失败', 'err');
+            else toast('上传完成：' + done + ' 个文件', 'ok');
+        }
+    }
+
+    function downloadRemote(path) {
+        if (!path || !path.trim()) { toast('请输入远端文件路径', 'err'); return; }
+        var a = document.createElement('a');
+        a.href = 'ops/download?path=' + encodeURIComponent(path.trim());
+        a.download = '';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        termWriteLine('[download] ' + path.trim() + ' → 浏览器开始下载', '36');
+    }
+
     // ===================== 事件绑定 & 初始化 =====================
 
     function bindEvents() {
@@ -1495,6 +1549,34 @@
             } else {
                 connectTerm();
             }
+        });
+        // 上传（按钮 + 拖拽到终端区域）
+        $('#btnTermUpload').on('click', function () {
+            $('#termFileInput').val('').trigger('click');
+        });
+        $('#termFileInput').on('change', function () {
+            uploadFiles(this.files);
+        });
+        $('#termBox').on('dragover', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }).on('drop', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.originalEvent && e.originalEvent.dataTransfer) {
+                uploadFiles(e.originalEvent.dataTransfer.files);
+            }
+        });
+        // 下载
+        $('#btnTermDownload').on('click', function () {
+            showPrompt({
+                title: '从 WSL 下载文件',
+                message: '输入远端文件的绝对路径（等价 sz）',
+                placeholder: '/apps/project/wxyd/uploads/xxx',
+                okText: '下载'
+            }).then(function (path) {
+                if (path) downloadRemote(path);
+            });
         });
 
         // 审计

@@ -134,12 +134,14 @@ public class OpsTerminalWsServer {
 
     private void startShell(Session session) throws Exception {
         Path relay = ensureRelayScript();
+        Path shims = ensureShims();
         int rows = 30, cols = 120;
         ProcessBuilder pb = new ProcessBuilder("python3", relay.toString());
         Map<String, String> env = pb.environment();
         env.put("PTY_ROWS", String.valueOf(rows));
         env.put("PTY_COLS", String.valueOf(cols));
         env.put("PTY_SHELL", "bash");
+        env.put("PTY_SHIMS", shims.toString());
         env.put("TERM", "xterm-256color");
         pb.redirectErrorStream(true);
         process = pb.start();
@@ -179,6 +181,24 @@ public class OpsTerminalWsServer {
             Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
         }
         return target;
+    }
+
+    /** web 终端 PATH shim：把 rz/sz 指到页面上传/下载按钮（web 终端不透传 ZMODEM） */
+    private Path ensureShims() throws IOException {
+        Path dir = Paths.get("/apps/project/wxyd/shims");
+        Files.createDirectories(dir);
+        writeShim(dir.resolve("rz"), "echo '[web终端] rz 不可用：请点终端页顶部的「上传」按钮选择文件，"
+                + "或直接把文件拖进终端（上传到 /apps/project/wxyd/uploads，再 mv/cp 到目标目录）'");
+        writeShim(dir.resolve("sz"), "echo '[web终端] sz 不可用：请点终端页顶部的「下载」按钮，"
+                + "输入 WSL 上的文件绝对路径即可保存到本机'");
+        return dir;
+    }
+
+    private void writeShim(Path file, String body) throws IOException {
+        String script = "#!/bin/bash\n" + body + "\n";
+        Files.write(file, script.getBytes(StandardCharsets.UTF_8));
+        Files.setPosixFilePermissions(file,
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
     private synchronized void sendText(String text) {

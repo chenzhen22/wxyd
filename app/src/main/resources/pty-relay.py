@@ -22,9 +22,13 @@ SHELL = os.environ.get('PTY_SHELL', 'bash')
 
 pid, fd = pty.fork()
 if pid == 0:
-    # 子进程：在伪终端里启动交互式 shell
+    # 子进程：在伪终端里启动交互式 bash
     os.environ['TERM'] = 'xterm-256color'
-    os.environ['LANG'] = 'en_US.UTF-8'
+    os.environ['LANG'] = 'C.UTF-8'
+    # shim 目录优先（web 终端把 rz/sz 指向页面上传/下载按钮的提示脚本）
+    shims = os.environ.get('PTY_SHIMS', '')
+    if shims:
+        os.environ['PATH'] = shims + ':' + os.environ.get('PATH', '')
     try:
         os.execvp(SHELL, [SHELL, '-i'])
     except Exception:

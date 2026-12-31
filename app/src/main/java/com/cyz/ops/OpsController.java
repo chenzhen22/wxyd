@@ -8,6 +8,9 @@ import com.cyz.pojo.User;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -18,9 +21,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import javax.servlet.http.HttpSession;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -51,6 +60,10 @@ public class OpsController {
 
     @Autowired
     private Sm4KeyHolder sm4KeyHolder;
+
+    /** 终端页上传文件默认落盘目录（等价 rz） */
+    @Value("${wxyd.ops.upload-dir:/apps/project/wxyd/uploads}")
+    private String uploadDir;
 
     private boolean notAdmin(HttpSession session) {
         if (session == null) return true;
@@ -299,6 +312,95 @@ public class OpsController {
             result.setErrorMsg("命令执行失败：" + e.getMessage());
         }
         return result;
+    }
+
+    /* ==================== 文件上传 / 下载（等价 rz / sz） ==================== */
+
+    /** 上传文件到 WSL（终端页等价 rz；multipart，默认落盘 wxyd.ops.upload-dir） */
+    @PostMapping("upload")
+    public Result upload(@RequestParam("file") MultipartFile file,
+                         @RequestParam(value = "dir", required = false) String dir,
+                         HttpSession session) {
+        Result result = Result.getInstance();
+        if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        long start = System.currentTimeMillis();
+        if (file == null || file.isEmpty()) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("文件为空");
+            return result;
+        }
+        String name = file.getOriginalFilename();
+        if (name != null) {
+            int idx = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+            if (idx >= 0) name = name.substring(idx + 1);
+        }
+        if (name == null || name.trim().isEmpty() || name.contains("..")) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("文件名非法");
+            return result;
+        }
+        String targetDir = (dir == null || dir.trim().isEmpty()) ? uploadDir : dir.trim();
+        if (targetDir.contains("..")) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("目录参数非法");
+            return result;
+        }
+        try {
+            Path dirPath = Paths.get(targetDir);
+            Files.createDirectories(dirPath);
+            Path target = dirPath.resolve(name);
+            Files.copy(file.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
+            audit(session, "file:upload",
+                    targetDir + "/" + name + " (" + file.getSize() + "B)", "ok", start);
+            Map<String, Object> body = new HashMap<>();
+            body.put("path", target.toString());
+            body.put("size", file.getSize());
+            result.setBody(body);
+        } catch (Exception e) {
+            audit(session, "file:upload", targetDir + "/" + name, "fail", start);
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("上传失败：" + e.getMessage());
+        }
+        return result;
+    }
+
+    /** 终端下载类接口的统一 JSON 错误体 */
+    private ResponseEntity<Resource> jsonError(HttpStatus status, String msg) {
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new ByteArrayResource(("{\"errorCode\":\"000015\",\"errorMsg\":\"" + msg + "\"}")
+                        .getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** 下载 WSL 文件到本机（终端页等价 sz；path 为 WSL 上的文件绝对路径） */
+    @GetMapping("download")
+    public ResponseEntity<Resource> download(@RequestParam("path") String path, HttpSession session) {
+        if (notAdmin(session)) {
+            return jsonError(HttpStatus.FORBIDDEN, "无权操作");
+        }
+        long start = System.currentTimeMillis();
+        if (path == null || path.trim().isEmpty()) {
+            return jsonError(HttpStatus.BAD_REQUEST, "path 参数为空");
+        }
+        try {
+            Path p = Paths.get(path.trim()).normalize();
+            if (!Files.isRegularFile(p)) {
+                audit(session, "file:download", path, "fail", start);
+                return jsonError(HttpStatus.NOT_FOUND, "文件不存在或不是普通文件：" + path);
+            }
+            String fname = p.getFileName().toString();
+            String encoded = URLEncoder.encode(fname, "UTF-8").replace("+", "%20");
+            Resource resource = new InputStreamResource(Files.newInputStream(p));
+            audit(session, "file:download", path, "ok", start);
+            return ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "attachment; filename*=UTF-8''" + encoded)
+                    .body(resource);
+        } catch (Exception e) {
+            audit(session, "file:download", path, "fail", start);
+            return jsonError(HttpStatus.INTERNAL_SERVER_ERROR, "下载失败：" + e.getMessage());
+        }
     }
 
     /* ==================== 高危操作密码校验 ==================== */

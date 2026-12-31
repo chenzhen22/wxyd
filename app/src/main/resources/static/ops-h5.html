@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content" name="viewport">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <title>小泽助手 · 运维管理台</title>
+    <link href="Assets/css/admin.css?v=202612292" rel="stylesheet" type="text/css">
+    <link href="Assets/css/ops-h5.css?v=1" rel="stylesheet" type="text/css">
+    <!-- H5 运维台保持暗色玻璃主题（与 h5.html 视觉语言一致），不提供亮色切换 -->
+    <script>
+        (function () {
+            try { document.documentElement.setAttribute("data-theme", "dark"); } catch (e) {}
+        })();
+    </script>
+</head>
+<body>
+<div class="oh-app">
+    <!-- 顶部标题栏 -->
+    <header class="oh-header">
+        <div class="oh-back" id="ohBack" title="返回">‹</div>
+        <div class="oh-title">运维管理台</div>
+        <div class="oh-user" id="ohUser"></div>
+    </header>
+
+    <!-- 主滚动区（5 个页签，底部 tabbar 切换） -->
+    <main class="oh-main" id="ohMain">
+
+        <!-- ===================== 总览 ===================== -->
+        <section class="oh-page active" id="ohPageOverview">
+            <div class="oh-page-head">
+                <div class="oh-page-title">总览</div>
+                <div class="oh-page-head-right">
+                    <span class="oh-updated" id="ohOvUpdated"></span>
+                    <button class="oh-btn oh-btn-sm" id="ohOvRefresh" type="button">刷新</button>
+                </div>
+            </div>
+
+            <!-- 服务健康灯：应用 / MySQL / 隧道 / 公网 / 保活 -->
+            <div class="oh-lights">
+                <div class="oh-light">
+                    <span class="oh-dot idle" id="ohDotApp"></span>
+                    <span class="oh-light-name">应用</span>
+                    <span class="oh-light-state" id="ohStApp">检测中</span>
+                </div>
+                <div class="oh-light">
+                    <span class="oh-dot idle" id="ohDotMysql"></span>
+                    <span class="oh-light-name">MySQL</span>
+                    <span class="oh-light-state" id="ohStMysql">检测中</span>
+                </div>
+                <div class="oh-light">
+                    <span class="oh-dot idle" id="ohDotTunnel"></span>
+                    <span class="oh-light-name">隧道</span>
+                    <span class="oh-light-state" id="ohStTunnel">检测中</span>
+                </div>
+                <div class="oh-light">
+                    <span class="oh-dot idle" id="ohDotPublic"></span>
+                    <span class="oh-light-name">公网</span>
+                    <span class="oh-light-state" id="ohStPublic">检测中</span>
+                </div>
+                <div class="oh-light">
+                    <span class="oh-dot idle" id="ohDotKeeper"></span>
+                    <span class="oh-light-name">保活</span>
+                    <span class="oh-light-state" id="ohStKeeper">检测中</span>
+                </div>
+            </div>
+            <div class="oh-note">🔒 开关机请使用桌面端小泽助手</div>
+
+            <div class="oh-card">
+                <div class="oh-card-title">应用运行时长</div>
+                <div class="oh-card-main" id="ohAppMain">—</div>
+                <div class="oh-card-sub" id="ohAppSub">—</div>
+            </div>
+
+            <div class="oh-card">
+                <div class="oh-card-title">系统资源</div>
+                <div class="oh-metric">
+                    <div class="oh-metric-row"><span class="oh-metric-label">内存</span><span class="oh-metric-value" id="ohMemVal">—</span></div>
+                    <div class="oh-bar"><div class="oh-bar-fill" id="ohMemBar"></div></div>
+                </div>
+                <div class="oh-metric">
+                    <div class="oh-metric-row"><span class="oh-metric-label">CPU</span><span class="oh-metric-value" id="ohCpuVal">—</span></div>
+                    <div class="oh-bar"><div class="oh-bar-fill" id="ohCpuBar"></div></div>
+                </div>
+                <div class="oh-metric">
+                    <div class="oh-metric-row"><span class="oh-metric-label">磁盘</span><span class="oh-metric-value" id="ohDiskVal">—</span></div>
+                    <div class="oh-bar"><div class="oh-bar-fill" id="ohDiskBar"></div></div>
+                </div>
+            </div>
+
+            <div class="oh-card">
+                <div class="oh-card-title">JVM 内存</div>
+                <div class="oh-metric">
+                    <div class="oh-metric-row"><span class="oh-metric-label">堆</span><span class="oh-metric-value" id="ohHeapVal">—</span></div>
+                    <div class="oh-bar"><div class="oh-bar-fill" id="ohHeapBar"></div></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== 服务 ===================== -->
+        <section class="oh-page" id="ohPageService">
+            <div class="oh-page-head">
+                <div class="oh-page-title">服务</div>
+                <div class="oh-page-head-right">
+                    <span class="oh-updated" id="ohSvcUpdated"></span>
+                    <button class="oh-btn oh-btn-sm" id="ohSvcRefresh" type="button">刷新</button>
+                </div>
+            </div>
+            <div id="ohSvcList"><div class="oh-empty">加载中…</div></div>
+            <div class="oh-note">WSL 保活进程由桌面端维护，不在此重启。</div>
+        </section>
+
+        <!-- ===================== 日志 ===================== -->
+        <section class="oh-page" id="ohPageLogs">
+            <div class="oh-page-head">
+                <div class="oh-page-title">日志</div>
+            </div>
+            <div class="oh-toolbar">
+                <label class="oh-field"><span class="oh-field-label">来源</span>
+                    <select class="oh-select" id="ohLogSource">
+                        <option value="app">应用 app</option>
+                        <option value="mysql">MySQL</option>
+                        <option value="cloudflared">隧道 cloudflared</option>
+                    </select>
+                </label>
+                <label class="oh-field"><span class="oh-field-label">级别</span>
+                    <select class="oh-select" id="ohLogLevel">
+                        <option value="">全部</option>
+                        <option value="ERROR">ERROR</option>
+                        <option value="WARN">WARN</option>
+                        <option value="INFO">INFO</option>
+                    </select>
+                </label>
+                <label class="oh-field"><span class="oh-field-label">行数</span>
+                    <select class="oh-select" id="ohLogTail">
+                        <option value="100">100</option>
+                        <option value="200" selected>200</option>
+                        <option value="500">500</option>
+                    </select>
+                </label>
+                <label class="oh-field"><span class="oh-field-label">关键字</span>
+                    <input class="oh-input" id="ohLogKeyword" type="text" placeholder="搜索关键字" autocomplete="off">
+                </label>
+            </div>
+            <div class="oh-log-actions">
+                <button class="oh-btn oh-btn-primary oh-log-query" id="ohLogQuery" type="button">查询</button>
+                <label class="oh-switch" title="开启后每 1.5 秒自动刷新，不打断当前输入与选择">
+                    <input type="checkbox" id="ohLogAuto" checked>
+                    <span class="oh-switch-track"></span>
+                    <span class="oh-switch-label">自动刷新</span>
+                </label>
+            </div>
+            <div class="oh-log-meta" id="ohLogMeta">—</div>
+            <pre class="oh-log" id="ohLogView"><span class="oh-log-empty">暂无日志</span></pre>
+        </section>
+
+        <!-- ===================== 备份 ===================== -->
+        <section class="oh-page" id="ohPageBackup">
+            <div class="oh-page-head">
+                <div class="oh-page-title">备份</div>
+                <div class="oh-page-head-right">
+                    <button class="oh-btn oh-btn-sm" id="ohBkRefresh" type="button">刷新</button>
+                </div>
+            </div>
+            <button class="oh-btn oh-btn-primary oh-btn-block" id="ohBackupRun" type="button">立即备份</button>
+            <div class="oh-note" id="ohBackupMeta">—</div>
+            <div id="ohBackupList"><div class="oh-empty">加载中…</div></div>
+            <div class="oh-note">恢复前会自动备份当前库；恢复需输入确认词 RESTORE。</div>
+        </section>
+
+        <!-- ===================== 审计 ===================== -->
+        <section class="oh-page" id="ohPageAudit">
+            <div class="oh-page-head">
+                <div class="oh-page-title">审计</div>
+                <div class="oh-page-head-right">
+                    <span class="oh-updated" id="ohAuditUpdated"></span>
+                    <button class="oh-btn oh-btn-sm" id="ohAuditRefresh" type="button">刷新</button>
+                </div>
+            </div>
+            <div id="ohAuditList"><div class="oh-empty">加载中…</div></div>
+        </section>
+    </main>
+
+    <!-- 底部 Tab（5 个页签） -->
+    <nav class="oh-tabbar" id="ohTabbar">
+        <div class="oh-tab active" data-tab="overview"><span class="oh-tab-ico">◉</span>总览</div>
+        <div class="oh-tab" data-tab="service"><span class="oh-tab-ico">⚙</span>服务</div>
+        <div class="oh-tab" data-tab="logs"><span class="oh-tab-ico">≡</span>日志</div>
+        <div class="oh-tab" data-tab="backup"><span class="oh-tab-ico">▤</span>备份</div>
+        <div class="oh-tab" data-tab="audit"><span class="oh-tab-ico">◷</span>审计</div>
+    </nav>
+</div>
+
+<!-- 页面内通用弹框（确认 / 输入确认词） -->
+<div class="oh-mask" id="ohMask">
+    <div class="oh-dialog" id="ohDialog"></div>
+</div>
+
+<!-- Toast -->
+<div class="oh-toast" id="ohToast"></div>
+
+<script src="Assets/js/jquery-3.7.1.min.js" type="text/javascript"></script>
+<script src="Assets/js/api-suffix.js?v=1" type="text/javascript"></script>
+<script src="Assets/js/ops-h5.js?v=1" type="text/javascript"></script>
+</body>
+</html>

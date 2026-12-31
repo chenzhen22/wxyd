@@ -1,0 +1,265 @@
+/* ============================================================
+   H5 移动端 运维管理台 样式（ops-h5）
+   仅复用 admin.css 的 [data-theme] 主题变量（暗色玻璃拟态），
+   布局全部移动化：单列、大触摸目标、底部 tabbar。
+   所有组件使用独立 .oh-* 类名，不依赖 admin.css 桌面组件类。
+   ops-h5.html 先引入 admin.css（变量），再引入本文件（组件）。
+   ============================================================ */
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg-gradient);
+    background-attachment: fixed;
+    color: var(--text-1);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow: hidden;
+}
+a { color: var(--accent-2); text-decoration: none; }
+
+/* ---------- App 外壳：标题栏 + 滚动区 + 底部 Tab ---------- */
+.oh-app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.oh-header {
+    flex: 0 0 auto;
+    display: flex; align-items: center; gap: 10px;
+    padding: calc(env(safe-area-inset-top) + 10px) 14px 10px;
+    background: var(--glass-3);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border-2);
+}
+.oh-back {
+    flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--glass-2); border: 1px solid var(--border-2);
+    color: var(--text-1); font-size: 20px; line-height: 1; cursor: pointer;
+    padding-bottom: 2px; /* ‹ 字形视觉居中 */
+}
+.oh-back:active { background: var(--glass-4); }
+.oh-title { flex: 1; font-size: 16px; font-weight: 700; letter-spacing: .5px; min-width: 0; }
+.oh-user {
+    flex: 0 1 auto; max-width: 96px; font-size: 11px; color: var(--text-5);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right;
+}
+
+.oh-main { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 14px 20px; }
+.oh-page { display: none; }
+.oh-page.active { display: block; animation: oh-fade .22s ease; }
+@keyframes oh-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* ---------- 底部 Tab（5 页签） ---------- */
+.oh-tabbar {
+    flex: 0 0 auto;
+    display: flex;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--glass-3);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border-2);
+}
+.oh-tab {
+    flex: 1; text-align: center; padding: 8px 0 7px; cursor: pointer;
+    color: var(--text-5); font-size: 11px; user-select: none;
+}
+.oh-tab .oh-tab-ico { font-size: 20px; display: block; line-height: 1.15; }
+.oh-tab.active { color: var(--accent); }
+.oh-tab.active .oh-tab-ico { transform: translateY(-1px); }
+
+/* ---------- 页签头 / 小字 ---------- */
+.oh-page-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin: 0 2px 12px;
+}
+.oh-page-title { font-size: 15px; font-weight: 600; color: var(--text-1); }
+.oh-page-head-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.oh-updated { font-size: 11px; color: var(--text-5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+.oh-note { font-size: 12px; color: var(--text-5); line-height: 1.7; margin: 10px 2px 12px; word-break: break-all; }
+.oh-err-text { color: var(--err-fg); }
+.oh-empty { font-size: 13px; color: var(--text-5); text-align: center; padding: 26px 0; }
+
+/* ---------- 按钮（大触摸目标，min-height 40px） ---------- */
+.oh-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 40px; padding: 9px 16px;
+    border: 1px solid var(--border-3); border-radius: 12px;
+    background: var(--glass-3); color: var(--text-2);
+    font-size: 14px; cursor: pointer; user-select: none;
+    transition: background .15s ease, opacity .15s ease;
+}
+.oh-btn:active { background: var(--glass-4); }
+.oh-btn:disabled { opacity: .5; pointer-events: none; }
+.oh-btn-primary { border: none; color: #fff; background: var(--accent-grad); font-weight: 600; }
+.oh-btn-primary:active { opacity: .85; }
+.oh-btn-danger { border: 1px solid rgba(255, 107, 107, .5); color: #ff6b6b; background: rgba(255, 107, 107, .1); }
+.oh-btn-danger:active { background: rgba(255, 107, 107, .18); }
+.oh-btn-block { display: flex; width: 100%; }
+.oh-btn-sm { min-height: 34px; padding: 6px 12px; font-size: 12.5px; border-radius: 10px; }
+
+/* ---------- 卡片 ---------- */
+.oh-card {
+    background: var(--glass-2);
+    border: 1px solid var(--border-2);
+    border-radius: 16px;
+    padding: 14px;
+    margin-bottom: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .12);
+}
+.oh-card .oh-card-title { font-size: 13px; font-weight: 600; color: var(--text-5); margin-bottom: 8px; }
+.oh-card .oh-card-main { font-size: 18px; font-weight: 600; color: var(--text-1); word-break: break-all; }
+.oh-card .oh-card-sub { font-size: 12px; color: var(--text-5); margin-top: 4px; word-break: break-all; }
+
+/* ---------- 健康灯 ---------- */
+.oh-lights { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.oh-light {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--glass-2);
+    border: 1px solid var(--border-2);
+    border-radius: 14px;
+    padding: 12px 12px;
+    min-width: 0;
+}
+.oh-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; }
+.oh-dot.ok { background: var(--ok-fg); box-shadow: 0 0 8px var(--ok-fg); }
+.oh-dot.warn { background: var(--warn-fg); box-shadow: 0 0 8px var(--warn-fg); }
+.oh-dot.err { background: var(--err-fg); box-shadow: 0 0 8px var(--err-fg); }
+.oh-dot.idle { background: var(--text-9); }
+.oh-light-name { flex: 1; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oh-light-state { flex: 0 0 auto; font-size: 12px; font-weight: 600; }
+.oh-light-state.ok { color: var(--ok-fg); }
+.oh-light-state.warn { color: var(--warn-fg); }
+.oh-light-state.err { color: var(--err-fg); }
+.oh-light-state.idle { color: var(--text-5); }
+
+/* ---------- 指标条 ---------- */
+.oh-metric { margin-bottom: 12px; }
+.oh-metric:last-child { margin-bottom: 2px; }
+.oh-metric-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.oh-metric-label { font-size: 12.5px; color: var(--text-5); }
+.oh-metric-value { font-size: 13px; color: var(--text-1); word-break: break-all; text-align: right; }
+.oh-bar { height: 6px; background: var(--glass-4); border-radius: 3px; overflow: hidden; margin-top: 8px; }
+.oh-bar-fill { height: 100%; width: 0%; background: var(--accent-grad); border-radius: 3px; transition: width .4s ease; }
+.oh-bar-fill.warn { background: linear-gradient(135deg, #faad14, #ffc53d); }
+.oh-bar-fill.err { background: linear-gradient(135deg, #ff7875, #ff4d4f); }
+
+/* ---------- 服务卡片 ---------- */
+.oh-svc-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.oh-svc-name { flex: 1; font-size: 14px; font-weight: 600; color: var(--text-1); word-break: break-all; }
+.oh-svc-name small { font-size: 11px; font-weight: 400; color: var(--text-7); margin-left: 4px; }
+.oh-svc-state { flex: 0 0 auto; font-size: 12px; font-weight: 600; }
+.oh-svc-state.ok { color: var(--ok-fg); }
+.oh-svc-state.err { color: var(--err-fg); }
+.oh-svc-meta { font-size: 12px; color: var(--text-5); margin-top: 6px; line-height: 1.7; word-break: break-all; }
+.oh-svc-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.oh-svc-nobtn { font-size: 12px; color: var(--text-7); }
+
+/* ---------- 日志 ---------- */
+.oh-toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.oh-field { display: flex; flex-direction: column; min-width: 0; }
+.oh-field-label { font-size: 12px; color: var(--text-4); margin-bottom: 6px; }
+.oh-input, .oh-select {
+    width: 100%; min-height: 44px; height: auto;
+    padding: 10px 12px; border-radius: 12px;
+    border: 1px solid var(--border-2); background: var(--glass-1); color: var(--text-1);
+    outline: none; line-height: 1.4; font-size: 14px;
+    /* 覆盖 admin.css 对 input/select 的固定 36px 高 */
+}
+.oh-input:focus, .oh-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); background: var(--glass-2); }
+.oh-log-actions { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.oh-log-actions .oh-log-query { flex: 1; }
+
+.oh-switch { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; user-select: none; }
+.oh-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.oh-switch-track {
+    flex: 0 0 auto; position: relative;
+    width: 42px; height: 24px; border-radius: 12px;
+    background: var(--glass-4); border: 1px solid var(--border-3);
+    transition: background .2s ease, border-color .2s ease;
+}
+.oh-switch-track::after {
+    content: ''; position: absolute; left: 2px; top: 2px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--text-5); transition: left .2s ease, background .2s ease;
+}
+.oh-switch input:checked + .oh-switch-track { background: var(--accent-ring); border-color: var(--accent); }
+.oh-switch input:checked + .oh-switch-track::after { left: 20px; background: var(--accent); }
+
+.oh-log-meta { font-size: 11.5px; color: var(--text-5); margin: 0 2px 8px; word-break: break-all; }
+.oh-log {
+    margin: 0;
+    background: rgba(0, 0, 0, .42);           /* 内容区固定深色，保证日志可读性 */
+    border: 1px solid var(--border-2);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; line-height: 1.6;
+    color: #d6e2f0;
+    min-height: 220px; max-height: 46vh;
+    overflow: auto; white-space: pre-wrap; word-break: break-all;
+    -webkit-overflow-scrolling: touch;
+}
+.oh-log .log-line { min-height: 1em; }
+.oh-log .log-line.log-error { color: #ff7875; }
+.oh-log .log-line.log-warn { color: #faad14; }
+.oh-log-empty { color: var(--text-7); }
+
+/* ---------- 备份 ---------- */
+.oh-bk-name { font-size: 13px; font-weight: 600; color: var(--text-1); word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.oh-bk-meta { font-size: 12px; color: var(--text-5); margin-top: 5px; }
+.oh-bk-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+
+/* ---------- 审计卡片 ---------- */
+.oh-audit-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.oh-audit-action { flex: 1; font-size: 13.5px; font-weight: 600; color: var(--text-1); word-break: break-all; }
+.oh-audit-meta { font-size: 12px; color: var(--text-5); margin-top: 5px; word-break: break-all; }
+.oh-badge { flex: 0 0 auto; font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 600; white-space: nowrap; }
+.oh-badge.ok { color: var(--ok-fg); background: var(--ok-bg); }
+.oh-badge.err { color: var(--err-fg); background: var(--err-bg); }
+.oh-badge.plain { color: var(--text-5); background: var(--glass-4); }
+
+/* ---------- 弹框（确认 / 确认词输入） ---------- */
+.oh-mask {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, .5);
+    display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px;
+}
+.oh-mask.show { display: flex; }
+.oh-dialog {
+    width: 100%; max-width: 360px;
+    background: var(--glass-4);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--border-3); border-radius: 18px; padding: 18px;
+}
+.oh-dialog h3 { margin: 0 0 12px; font-size: 16px; color: var(--text-1); }
+.oh-dialog-msg { font-size: 13.5px; color: var(--text-2); line-height: 1.7; white-space: pre-wrap; word-break: break-all; }
+.oh-dialog-input {
+    width: 100%; margin-top: 12px; min-height: 44px; height: auto;
+    padding: 10px 12px; border-radius: 12px;
+    border: 1px solid var(--border-2); background: var(--glass-1); color: var(--text-1);
+    outline: none; font-size: 14px; line-height: 1.4;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.oh-dialog-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.oh-dialog-err { color: #ff6b6b; font-size: 12px; min-height: 16px; margin-top: 8px; word-break: break-all; }
+.oh-dialog-actions { display: flex; gap: 10px; margin-top: 14px; }
+.oh-dialog-actions .oh-btn { flex: 1; min-height: 44px; }
+
+/* ---------- Toast ---------- */
+.oh-toast {
+    position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    background: rgba(0, 0, 0, .82); color: #fff;
+    padding: 11px 18px; border-radius: 12px;
+    font-size: 13px; z-index: 90; max-width: 82%; text-align: center;
+    word-break: break-all;
+    opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s ease;
+}
+.oh-toast.show { opacity: 1; visibility: visible; }
+.oh-toast.err { background: rgba(150, 34, 34, .92); }
+.oh-toast.ok { background: rgba(24, 92, 56, .92); }
+
+/* ---------- 按钮内小转圈 ---------- */
+.oh-spin {
+    display: inline-block; width: 13px; height: 13px; border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, .35); border-top-color: #fff;
+    animation: oh-spin .8s linear infinite;
+}
+@keyframes oh-spin { to { transform: rotate(360deg); } }

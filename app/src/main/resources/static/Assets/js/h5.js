@@ -454,8 +454,8 @@ function renderHome() {
         '<div class="h5-grid">';
     items.forEach(function (m) {
         html += '<div class="h5-grid-item" data-mod="' + esc(m.key) + '"' +
-            /* hashUrl 为页面路径（如运维管理台 /api/ops.html）而非 H5 内路由时，挂 data-href 供点击直跳 */
-            (m.key === 'opsConsole' ? ' data-href="' + esc(m.hashUrl) + '"' : '') + '>' +
+            /* 运维管理台固定跳 H5 版运维台（移动优先布局），不再走菜单配置里的桌面版 /api/ops.html */
+            (m.key === 'opsConsole' ? ' data-href="ops-h5.html"' : '') + '>' +
             '<div class="h5-grid-ico">' + esc(m.icon || '•') + '</div>' +
             '<div class="h5-grid-name">' + esc(m.name) + '</div>' +
             (Number(m.adminOnly) === 1 ? '<div class="h5-grid-badge">管理员</div>' : '') + '</div>';
@@ -463,9 +463,9 @@ function renderHome() {
     html += '</div>';
     $('#page-home').html(html);
     $('#page-home .h5-grid-item').on('click', function () {
-        /* 运维管理台等外链入口：独立页面（PC 布局），新开页而非 H5 内路由 */
+        /* 运维管理台入口：H5 版独立页面（移动端布局），当前窗口直接跳转 */
         var href = $(this).data('href');
-        if (href) { window.open(href); return; }
+        if (href) { location.href = href; return; }
         goPage($(this).data('mod'));
     });
 }

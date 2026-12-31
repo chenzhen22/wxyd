@@ -5,6 +5,17 @@
     <meta content="width=device-width,initial-scale=1.0" name="viewport">
     <link rel="icon" href="favicon.ico" type="image/x-icon">
     <title>小泽助手 · 运维管理台</title>
+    <script>
+        /* 手机浏览器访问桌面版运维台时，自动跳转 H5 版运维台（?pc=1 可强制停留桌面版） */
+        (function () {
+            var ua = navigator.userAgent;
+            var mobile = /android|iphone|ipod|ipad|windows phone|mobile/i.test(ua)
+                || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            if (mobile && !new URLSearchParams(location.search).has("pc")) {
+                location.replace("ops-h5.html");
+            }
+        })();
+    </script>
     <link href="Assets/css/admin.css?v=202612292" rel="stylesheet" type="text/css">
     <link href="Assets/css/xterm.min.css" rel="stylesheet" type="text/css">
     <link href="Assets/css/ops.css?v=4" rel="stylesheet" type="text/css">    <!-- 进入页面前先套用已保存主题，避免闪烁 -->

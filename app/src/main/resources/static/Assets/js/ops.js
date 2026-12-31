@@ -1441,6 +1441,39 @@
         termWriteLine('[download] ' + path.trim() + ' → 浏览器开始下载', '36');
     }
 
+    // ===================== 应用存活监听 =====================
+    // 每 5 秒探活：只要能收到 HTTP 响应（含 401）就算应用在运行；
+    // 连不上（网络层失败）即判定挂了 → 显示「开机」按钮。
+    // 独立于总览轮询（切到其他页签也能及时发现应用停止）。
+
+    function setAlive(up) {
+        if (up === appUp) return;
+        appUp = up;
+        applyShellState();
+        if (!up) {
+            if (shellAvailable) {
+                toast('检测到应用已停止，请点击顶部「开机」按钮', 'err');
+            } else {
+                toast('应用已停止，且桌面端未运行：请双击桌面「小泽助手」图标后再开机', 'err');
+            }
+            termWriteLine && termWriteLine('\u001b[33m[monitor] 应用已停止，终端连接中断\u001b[0m');
+        } else {
+            toast('应用已恢复运行', 'ok');
+            if (currentTab === 'overview') loadOverview();
+        }
+    }
+
+    function checkAlive() {
+        $.ajax({
+            url: 'ops/ping', type: 'get', dataType: 'json', timeout: 6000,
+            success: function () { setAlive(true); },
+            error: function (xhr) {
+                // 有 HTTP 状态码（401/403/500 等）都说明应用活着；status=0 才是连不上
+                setAlive(!!(xhr && xhr.status && xhr.status > 0));
+            }
+        });
+    }
+
     // ===================== 事件绑定 & 初始化 =====================
 
     function bindEvents() {
@@ -1632,6 +1665,8 @@
         initTheme();
         bindEvents();
         switchTab('overview');
+        checkAlive();
+        setInterval(checkAlive, 5000);
         probeShell().then(function () {
             applyShellState();
             if (currentTab === 'deploy') loadDeploy();

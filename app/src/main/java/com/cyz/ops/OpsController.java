@@ -73,6 +73,12 @@ public class OpsController {
 
     /* ==================== 总览 / 服务 ==================== */
 
+    /** 存活探针：前端每 5 秒轮询；能收到任何 HTTP 响应（含 401）即代表应用在运行 */
+    @GetMapping("ping")
+    public Result ping() {
+        return Result.getInstance();
+    }
+
     /** 总览：应用/MySQL/隧道/系统资源/JVM/保活 聚合状态 */
     @GetMapping("overview")
     public Result overview(HttpSession session) {

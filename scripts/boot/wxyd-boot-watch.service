@@ -1,0 +1,12 @@
+[Unit]
+Description=wxyd emergency boot page watchdog (8090 fallback when app down)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/bin/bash /apps/project/wxyd/boot-watch.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

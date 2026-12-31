@@ -29,6 +29,20 @@ try {
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 } catch { }
 
+# ---------- WSL 保活防闲置回收 ----------
+# WSL 在最后一个客户端会话退出约 60 秒后回收整个 VM（systemd 后台服务不算活动）。
+# 拉起独立保活脚本：仅当 vmmem 存在（VM 活着）时挂住 30 秒会话，绝不唤醒已关机的 WSL。
+# 幂等：已有 wxyd-keepalive 进程则跳过。
+try {
+    $kaRunning = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+        Where-Object { $_.CommandLine -like '*wxyd-keepalive.ps1*' }
+    if (-not $kaRunning) {
+        Start-Process -WindowStyle Hidden -FilePath "powershell.exe" -ArgumentList `
+            '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', `
+            '-File', '"D:\GIT\wxyd\scripts\wxyd-keepalive.ps1"'
+    }
+} catch { }
+
 $script:realExit = $false
 $script:listenerOk = $false
 $script:listenerError = ''

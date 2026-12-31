@@ -8,7 +8,7 @@
     'use strict';
 
     var SHELL_BASE = 'http://127.0.0.1:18090';
-    var TABS = ['overview', 'service', 'deploy', 'shell', 'logs', 'backup', 'audit'];
+    var TABS = ['overview', 'service', 'deploy', 'modelManage', 'appVersion', 'menuManage', 'patrol', 'shell', 'logs', 'backup', 'audit'];
 
     var currentTab = 'overview';
     var shellAvailable = false;
@@ -258,6 +258,18 @@
             return (r && r.ok) ? r.value : null;
         });
     }
+
+    // ===================== 迁入模块兼容层 =====================
+    // patrol.js / appversion.js / gateway.js / menu-manage.js 原依赖工作台 index.js
+    // 提供的全局弹框工具（alterModal / confirmModal / toast）；模块迁入运维台后，
+    // 在此以本页 toast / 弹框等价实现，模块文件本身不做改动。
+    window.toast = function (msg) { toast(String(msg)); };
+    window.alterModal = function (msg) { toast(String(msg)); };
+    window.confirmModal = function (msg, onOk) {
+        showConfirm({ title: '提示', message: String(msg) }).then(function (ok) {
+            if (ok && typeof onOk === 'function') onOk();
+        });
+    };
 
     // ===================== app 接口封装 =====================
 
@@ -1259,6 +1271,14 @@
         if (tab === 'overview') enterOverview();
         else if (tab === 'service') enterService();
         else if (tab === 'deploy') enterDeploy();
+        // 模型管理（自工作台迁入）：与工作台共用 gateway.js，模块内部已做幂等
+        else if (tab === 'modelManage' && window.Gateway) Gateway.init();
+        // 版本控制（自工作台迁入）：appversion.js 内部 initialized 幂等
+        else if (tab === 'appVersion' && window.AppVersion) AppVersion.init();
+        // 菜单管理（自工作台迁入）：mount 对已挂载容器自动重载数据
+        else if (tab === 'menuManage' && window.MenuManage) MenuManage.mount($('#menuManageBody')[0]);
+        // 巡检日报（自工作台迁入）：patrol.js 内部 loaded 幂等
+        else if (tab === 'patrol' && window.Patrol) Patrol.init();
         else if (tab === 'shell') enterShell();
         else if (tab === 'logs') enterLogs();
         else if (tab === 'backup') loadBackups();
@@ -1661,7 +1681,7 @@
 
     // ===================== 初始化 =====================
 
-    $(function () {
+    function startConsole() {
         initTheme();
         bindEvents();
         switchTab('overview');
@@ -1670,6 +1690,25 @@
         probeShell().then(function () {
             applyShellState();
             if (currentTab === 'deploy') loadDeploy();
+        });
+    }
+
+    $(function () {
+        // 非管理员拦截：运维台仅管理员可用。先验身份（ops/whoami，唯一不要求 admin 的 ops 端点），
+        // role != 0 提示后自动切回工作台，页面其余逻辑不再初始化
+        apiGet('ops/whoami').then(function (me) {
+            if (!me || Number(me.role) !== 0) {
+                toast('运维管理台仅管理员可用，正在返回工作台…', 'warn');
+                setTimeout(function () { location.href = 'api.html'; }, 800);
+                return;
+            }
+            startConsole();
+        }, function (err) {
+            // 未登录/会话过期已由 apiRequest 统一跳登录页，这里不再处理；
+            // 其它异常（网络/服务异常）同样回工作台兜底
+            if (err && err.message && err.message.indexOf('未登录') >= 0) return;
+            toast('身份校验失败，正在返回工作台…', 'warn');
+            setTimeout(function () { location.href = 'api.html'; }, 800);
         });
     });
 

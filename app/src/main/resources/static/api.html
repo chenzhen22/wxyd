@@ -44,7 +44,7 @@
                 <option value="system">跟随系统</option>
             </select>
         </div>
-        <a href="ops.html" style="padding-right: 20px; color: inherit; text-decoration: none;" title="进入运维管理台">运维台</a>
+        <a id="opsEntry" href="ops.html" style="padding-right: 20px; color: inherit; text-decoration: none; display:none;" title="进入运维管理台">运维台</a>
         <span id="userName" style="padding-right: 30px;cursor:pointer;"></span>
         <button class="btn-logout" onclick="doLogout()">退出登录</button>
     </div>
@@ -789,284 +789,6 @@
             </div>
         </div>
 
-        <div class="module-box" id="modelManage">
-            <style>
-                .mm-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
-                .mm-title{font-size:24px;font-weight:700;color:var(--text-1);letter-spacing:.4px;display:flex;align-items:center;gap:10px}
-                .mm-tag{font-size:11px;font-weight:500;padding:2px 9px;border-radius:20px;background:var(--accent-ring);color:var(--accent);border:1px solid var(--accent)}
-                .mm-sub{font-size:13px;color:var(--text-5);margin-top:6px}
-                .mm-actions{display:flex;align-items:center;gap:10px}
-                .mm-pill{font-size:12px;padding:4px 12px;border-radius:20px;background:var(--glass-2);border:1px solid var(--glass-5);color:var(--text-2)}
-                .mm-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
-                @media (max-width:1000px){.mm-kpis{grid-template-columns:repeat(2,1fr)}}
-                .mm-kpi{padding:14px 16px;border-radius:12px;background:var(--glass-2);border:1px solid var(--glass-5)}
-                .mm-kpi span{display:block;font-size:11.5px;color:var(--text-5);margin-bottom:6px}
-                .mm-kpi b{font-size:26px;line-height:1.1;color:var(--text-1);font-weight:700}
-                .mm-kpi i{display:block;font-style:normal;font-size:11px;color:var(--text-10);margin-top:6px}
-                .mm-tabs{display:flex;gap:4px;border-bottom:1px solid var(--glass-5);margin-bottom:16px;overflow:auto}
-                .mm-tab{padding:9px 16px;font-size:13px;color:var(--text-5);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
-                .mm-tab:hover{color:var(--text-2)}
-                .mm-tab.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
-                .mm-panel{display:none}
-                .mm-panel.active{display:block}
-                .mm-card{background:var(--glass-2);border:1px solid var(--glass-5);border-radius:12px;padding:16px;margin-bottom:14px}
-                .mm-card-tit{font-size:14px;font-weight:600;color:var(--text-1);margin-bottom:12px}
-                .mm-card-tit small{font-weight:400;font-size:12px;color:var(--text-5);margin-left:8px}
-                .mm-grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-                @media (max-width:1000px){.mm-grid2{grid-template-columns:1fr}}
-                .mm-note{font-size:12px;color:var(--text-5);line-height:1.8;margin-top:8px}
-                .mm-switch{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2);cursor:pointer}
-                .mm-shortcuts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
-                .mm-providers{display:flex;flex-direction:column;gap:10px}
-                .mm-prov{padding:10px 12px;border-radius:10px;background:var(--glass-3);border:1px solid var(--glass-5)}
-                .mm-prov-h{display:flex;justify-content:space-between;font-size:13px;color:var(--text-1);font-weight:600;margin-bottom:6px}
-                .mm-prov-h span{font-weight:400;font-size:11.5px;color:var(--text-5)}
-                .mm-prov-b{font-size:12px;color:var(--text-2);line-height:1.8}
-                .mm-table-wrap{max-height:420px;overflow:auto}
-                .mm-empty{font-size:12.5px;color:var(--text-5);padding:14px 0}
-                .mm-models{font-size:12px;color:var(--text-5);margin-top:8px}
-            </style>
-
-            <div class="mm-head">
-                <div>
-                    <div class="mm-title">模型管理 <span class="mm-tag">仅管理员</span></div>
-                    <div class="mm-sub">上游账号、模型路由、用户 Key 与调用用量</div>
-                </div>
-                <div class="mm-actions">
-                    <span class="mm-pill" id="gwStatusBadge" style="display:none;">🟡 状态未知</span>
-                    <button class="gw-mini" id="gwRefreshBtn" style="display:none;">刷新</button>
-                </div>
-            </div>
-
-            <div id="gwAdminCard" style="display:none;">
-                <div class="mm-kpis">
-                    <div class="mm-kpi"><span>可用账号</span><b id="mmKpiAccounts">-</b><i id="mmKpiAccountsHint">账号池</i></div>
-                    <div class="mm-kpi"><span>Key 总数</span><b id="mmKpiKeys">-</b><i>全部用户</i></div>
-                    <div class="mm-kpi"><span>今日请求</span><b id="mmKpiToday">-</b><i id="mmKpiTodayHint">—</i></div>
-                    <div class="mm-kpi"><span>可用积分</span><b id="mmKpiCredits">-</b><i>各通道余额合计</i></div>
-                </div>
-
-                <div class="mm-tabs">
-                    <span class="mm-tab active" data-tab="overview">概览</span>
-                    <span class="mm-tab" data-tab="models">模型与路由</span>
-                    <span class="mm-tab" data-tab="keys">全部 Key</span>
-                    <span class="mm-tab" data-tab="pool">账号池</span>
-                    <span class="mm-tab" data-tab="usage">用量</span>
-                    <span class="mm-tab" data-tab="auto">自动化</span>
-                </div>
-
-                <div class="mm-panel active" data-panel="overview">
-                    <div class="mm-grid2">
-                        <div class="mm-card">
-                            <div class="mm-card-tit">路由开关</div>
-                            <label class="mm-switch"><input type="checkbox" id="gwSwitch"> <span id="gwSwitchLabel"></span></label>
-                            <div class="mm-note">开 = 用户自选模型生效；关 = 静默映射到免费模型（对用户不可见，响应里的模型名保持用户视角）。单条 Key 可在「全部 Key」里覆盖。</div>
-                            <div class="mm-shortcuts">
-                                <button class="gw-mini" data-goto="models">模型目录</button>
-                                <button class="gw-mini" data-goto="keys">全部 Key</button>
-                                <button class="gw-mini" data-goto="auto">积分自动化</button>
-                            </div>
-                        </div>
-                        <div class="mm-card">
-                            <div class="mm-card-tit">上游账号</div>
-                            <div class="mm-providers" id="mmProviderCards">加载中…</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="mm-panel" data-panel="models">
-                    <div class="mm-card">
-                        <div class="mm-card-tit">模型目录 <small>来源：<span id="gwModelsSource">-</span>　同名模型跨通道只展示一条</small></div>
-                        <div class="mm-table-wrap">
-                            <table class="data-table">
-                                <thead><tr><th width="34%">模型</th><th width="26%">通道</th><th width="14%">计费</th></tr></thead>
-                                <tbody id="gwAdminModelBody"></tbody>
-                            </table>
-                        </div>
-                        <div class="mm-models">目录随上游实时刷新（10 分钟缓存），模型下线会自动从列表消失。</div>
-                    </div>
-                    <div class="mm-card">
-                        <div class="mm-card-tit">免费模型优先级 <small>模型开关关闭时的静默映射顺序</small></div>
-                        <div class="mm-note" style="margin-top:0;margin-bottom:8px;">每行一个模型 id，越靠前越优先；留空或配置的模型失效时按目录自动顺序。</div>
-                        <textarea id="gwFreePriority" spellcheck="false" placeholder="每行一个模型 id，如：&#10;glm-5.3-flash&#10;deepseek-v4.1-flash" style="width:100%;box-sizing:border-box;min-height:110px;padding:10px;border-radius:10px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.7;"></textarea>
-                        <div class="mm-note" style="margin-top:8px;">可选免费模型（点击加入）：</div>
-                        <div id="gwFreeCandidates" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px;"></div>
-                        <div id="gwFreeHint" class="mm-note" style="margin:8px 0;line-height:1.8;"></div>
-                        <div class="cert-btn-group">
-                            <button class="btn-main" id="gwFreeSave">保存优先级</button>
-                            <button class="btn-api" id="gwFreeReset">恢复自动</button>
-                        </div>
-                    </div>
-                </div>
-                    <div class="mm-card">
-                        <div class="mm-card-tit">兜底模型 <small>免费模型都用不了时的最后手段（付费）</small></div>
-                        <div class="mm-note" style="margin-top:0;margin-bottom:8px;">每行一个模型 id，按顺序尝试；只有当请求的模型和免费模型都失败后，才会轮到这里。</div>
-                        <textarea id="gwFallbackModels" spellcheck="false" placeholder="每行一个模型 id，如：&#10;glm-5.3-flash&#10;deepseek-v4.1-flash" style="width:100%;box-sizing:border-box;min-height:96px;padding:10px;border-radius:10px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.7;"></textarea>
-                        <div id="gwFallbackHint" class="mm-note" style="margin:8px 0;line-height:1.8;"></div>
-                        <div class="cert-btn-group">
-                            <button class="btn-main" id="gwFallbackSave">保存兜底</button>
-                            <button class="btn-api" id="gwFallbackClear">清空</button>
-                        </div>
-                    </div>
-                    <div class="mm-card">
-                        <div class="mm-card-tit">账号最优先 <small>路由时优先使用指定通道的账号</small></div>
-                        <div class="mm-note" style="margin-top:0;margin-bottom:8px;">每行一个通道 id（可用通道才有资格置顶）：trae-cn = TRAE 企业版 · qoder-cn = Qoder · workbuddy = WorkBuddy 主账号池。留空 = 按可用性自动排序（免费 &gt; 积分先到期 &gt; 账号多）。</div>
-                        <textarea id="gwPriorityProviders" spellcheck="false" placeholder="每行一个通道 id，如：&#10;trae-cn" style="width:100%;box-sizing:border-box;min-height:72px;padding:10px;border-radius:10px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.7;"></textarea>
-                        <div id="gwPriorityProvidersHint" class="mm-note" style="margin:8px 0;line-height:1.8;"></div>
-                        <div class="cert-btn-group">
-                            <button class="btn-main" id="gwPriorityProvidersSave">保存优先</button>
-                            <button class="btn-api" id="gwPriorityProvidersClear">清空</button>
-                        </div>
-                    </div>
-
-                <div class="mm-panel" data-panel="keys">
-                    <div class="mm-card">
-                        <div class="mm-card-tit">全部用户 Key <small>Key 级开关优先于全局开关</small></div>
-                        <div class="mm-table-wrap">
-                            <table class="data-table">
-                                <thead><tr><th width="14%">用户</th><th width="14%">名称</th><th width="18%">Key</th><th width="16%">模型</th><th width="8%">状态</th><th width="18%">模型开关</th><th width="12%">最近使用</th></tr></thead>
-                                <tbody id="gwAdminKeyBody"></tbody>
-                            </table>
-                        </div>
-                        <div id="gwAdminKeysEmpty" class="mm-empty" style="display:none;">还没有用户创建 Key</div>
-                        <div class="mm-note">「开/关（覆盖）」对该用户强制生效，「跟随全局」按上面的全局开关处理。</div>
-                    </div>
-                </div>
-
-                <div class="mm-panel" data-panel="pool">
-                    <div class="mm-card">
-                        <div class="mm-card-tit">账号池 <small>自动发现桌面端登录快照，多账号自动进池</small></div>
-                        <div class="mm-table-wrap">
-                            <table class="data-table">
-                                <thead><tr><th width="17%">账号</th><th width="11%">来源</th><th width="11%">剩余积分</th><th width="25%">模型</th><th width="13%">令牌到期</th><th width="8%">启用</th><th width="10%">操作</th></tr></thead>
-                                <tbody id="gwPoolBody"></tbody>
-                            </table>
-                        </div>
-                        <div class="mm-note" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">限流按模型冷却 1 分钟、积分耗尽冷却 5 分钟、登录失效冷却 30 分钟，期间自动换号。
-                            <span style="flex:1;"></span>
-                            <select id="gwLoginProduct" class="gw-mini" style="padding:3px 6px;"><option value="buddy">国内通道</option><option value="workbuddy">国际通道</option></select>
-                            <button class="gw-mini" id="gwBrowserLoginBtn" style="display:none;">🌐 扫码/网页登录</button>
-                        </div>
-                        <div id="gwLoginStatus" class="mm-note" style="display:none;margin-top:6px;"></div>
-                    </div>
-                </div>
-
-                <div class="mm-panel" data-panel="usage">
-                    <div class="mm-card">
-                        <div class="mm-card-tit">用量概览</div>
-                        <div style="display:flex;gap:10px;flex-wrap:wrap;" id="gwUsageChips"></div>
-                    </div>
-                    <div class="mm-grid2">
-                        <div class="mm-card">
-                            <div class="mm-card-tit">按用户</div>
-                            <table class="data-table"><thead><tr><th>用户</th><th>请求</th><th>输入 tok</th><th>输出 tok</th></tr></thead><tbody id="gwUsageByUser"></tbody></table>
-                        </div>
-                        <div class="mm-card">
-                            <div class="mm-card-tit">按模型</div>
-                            <table class="data-table"><thead><tr><th>模型</th><th>请求</th><th>输入 tok</th><th>输出 tok</th></tr></thead><tbody id="gwUsageByModel"></tbody></table>
-                        </div>
-                    </div>
-                    <div class="mm-card">
-                        <div class="mm-card-tit">调用明细
-                            <small style="float:right;display:flex;gap:8px;align-items:center;">
-                                <select id="gwUsageUser" style="padding:4px 8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;"><option value="">全部用户</option></select>
-                                <input type="date" id="gwUsageDate" style="padding:4px 8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;color-scheme:dark;">
-                            </small>
-                        </div>
-                        <div class="mm-table-wrap">
-                            <table class="data-table">
-                                <thead><tr><th>ID</th><th>时间</th><th>用户</th><th>请求模型</th><th>实际模型</th><th>账号/来源</th><th>耗时</th><th>状态</th><th></th></tr></thead>
-                                <tbody id="gwUsageLogBody"></tbody>
-                            </table>
-                        </div>
-                        <div style="display:flex;gap:8px;align-items:center;margin-top:10px;">
-                            <button class="gw-mini" id="gwUsagePrev">上一页</button>
-                            <span id="gwUsagePageInfo" style="font-size:12px;color:var(--text-5);"></span>
-                            <button class="gw-mini" id="gwUsageNext">下一页</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="mm-panel" data-panel="auto">
-                    <div class="mm-card">
-                        <div class="mm-card-tit">积分自动化 <small>每日签到 / 成长任务</small></div>
-                        <div style="display:flex;gap:8px;margin-bottom:14px;">
-                            <span class="admin-badge gw-auto-tab active" data-tab="wb" style="cursor:pointer;">主账号池</span>
-                            <span class="admin-badge gw-auto-tab" data-tab="qoder" style="cursor:pointer;">备用通道</span>
-                            <span class="admin-badge gw-auto-tab" data-tab="trae" style="cursor:pointer;">TRAE 企业版</span>
-                        </div>
-                        <div id="gwAutoWb">
-                            <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
-                                <label style="cursor:pointer;font-size:13px;display:flex;align-items:center;gap:6px;">总开关：<input type="checkbox" id="gwAutoEnabled"> <span id="gwAutoEnabledLabel" style="color:var(--text-5);"></span></label>
-                                <button class="btn-main" id="gwAutoRunAll" style="padding:3px 12px;font-size:12px;">▶ 一键执行全部</button>
-                            </div>
-                            <div class="mm-table-wrap">
-                                <table class="data-table">
-                                    <thead><tr><th width="12%">任务</th><th width="12%">配置小时</th><th width="34%">最近运行</th><th width="34%">结果明细</th><th width="8%"></th></tr></thead>
-                                    <tbody id="gwAutoBody"></tbody>
-                                </table>
-                            </div>
-                            <div class="mm-note">每日每任务最多自动跑一次（按配置小时整点触发）；「立即执行」不占用当日档位。</div>
-                        </div>
-                        <div id="gwAutoQoder" style="display:none;">
-                            <div id="gwQoderCard" style="background:var(--glass-3);border:1px solid var(--glass-5);border-radius:10px;padding:12px;font-size:13px;line-height:2;color:var(--text-2);">加载中…</div>
-                            <div class="cert-btn-group" style="margin-top:8px;">
-                                <button class="btn-main" id="gwQoderClaim">🎁 立即领取</button>
-                                <button class="btn-api" id="gwQoderRefresh">刷新状态</button>
-                                <button class="btn-api" id="gwQoderLoginBtn">🌐 扫码/网页登录</button>
-                            </div>
-                            <div class="mm-note" id="gwQoderLoginStatus" style="display:none;"></div>
-                            <div class="mm-note" id="gwQoderHint"></div>
-                        </div>
-                        <div id="gwAutoTrae" style="display:none;">
-                            <div id="gwTraeCard" style="background:var(--glass-3);border:1px solid var(--glass-5);border-radius:10px;padding:12px;font-size:13px;line-height:2;color:var(--text-2);">加载中…</div>
-                            <div class="cert-btn-group" style="margin-top:8px;">
-                                <button class="btn-main" id="gwTraeSaveCred">🔑 粘贴凭据</button>
-                                <button class="btn-api" id="gwTraeRefresh">刷新状态</button>
-                            </div>
-                            <div class="mm-note">TRAE 企业版通道：粘贴 IDE 登录回调的<b>整段 URL</b>（含 userJwt 的最稳）、裸 JWT，或 refresh_token——自动识别。企业版模型目录不下发，内置 glm-5.3/Doubao/Kimi/DeepSeek 等企业表。</div>
-                            <div id="gwTraePersonalBlock">
-                                <div style="font-size:12px;font-weight:600;color:var(--text-2);margin:14px 0 6px;">个人版</div>
-                                <div id="gwTraePersonalCard" style="background:var(--glass-3);border:1px solid var(--glass-5);border-radius:10px;padding:12px;font-size:13px;line-height:2;color:var(--text-2);">加载中…</div>
-                                <div class="cert-btn-group" style="margin-top:8px;">
-                                    <button class="btn-main" id="gwTraePersonalCheckin">🎁 立即签到</button>
-                                    <button class="btn-main" id="gwTraePersonalScan">🌐 扫码登录</button>
-                                    <button class="btn-api" id="gwTraePersonalExtractBtn">📄 从 IDE 提取（推荐）</button>
-                                    <button class="btn-api" id="gwTraePersonalPasteBtn">🔑 降级粘贴凭据</button>
-                                </div>
-                                <div class="mm-note" id="gwTraePersonalExtractBox" style="display:none;">
-                                    <div style="font-size:11px;color:var(--text-5);margin-bottom:6px;">
-                                        扫码授权已被 TRAE 前端限制为仅 127.0.0.1 回调（远程服务器收不到），故推荐本通道：
-                                        在<b>装有 TRAE IDE 且已登录个人账号</b>的电脑上，打开
-                                        <b>%APPDATA%\Trae CN\User\globalStorage\storage.json</b>（记事本即可），把<b>全文</b>粘贴到下面。
-                                        服务端解密提取凭据，原文即焚、不入日志。
-                                    </div>
-                                    <textarea id="gwTraePersonalExtractInput" rows="4" placeholder="粘贴 storage.json 全文……" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;margin-bottom:6px;"></textarea>
-                                    <label style="font-size:11px;color:var(--text-2);margin-right:8px;"><input type="checkbox" id="gwTraePersonalDirectJwt"> JWT 直用（跳过 Exchange 轮换，U002 风控 workaround）</label>
-                                    <button class="btn-main" id="gwTraePersonalExtractSave" style="padding:3px 12px;font-size:12px;">提取并登录</button>
-                                </div>
-                                <div class="mm-note" id="gwTraePersonalPasteBox" style="display:none;">
-                                    <textarea id="gwTraePersonalCredInput" rows="3" placeholder="粘贴个人版凭据：回调整段 URL / 裸 JWT / refresh_token（自动识别）" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);font-size:12px;margin-bottom:6px;"></textarea>
-                                    <button class="btn-main" id="gwTraePersonalCredSave" style="padding:3px 12px;font-size:12px;">提交个人版凭据</button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="modal" id="gwUsageDetailModal">
-            <div class="modal-content" style="max-width:860px;width:92%;">
-                <div class="modal-title">调用详情 <span style="font-weight:400;font-size:12px;color:var(--text-5);" id="gwUsageDetailMeta"></span><span class="close-modal" id="gwUsageDetailClose">×</span></div>
-                <div style="max-height:60vh;overflow:auto;">
-                    <div style="font-size:13px;font-weight:600;color:var(--text-2);margin:6px 0 4px;">请求数据</div>
-                    <pre id="gwUsageDetailReq" style="margin:0 0 12px;padding:10px;border-radius:8px;background:var(--glass-3);color:var(--text-1);font-size:12px;white-space:pre-wrap;word-break:break-all;max-height:280px;overflow:auto;"></pre>
-                    <div style="font-size:13px;font-weight:600;color:var(--text-2);margin-bottom:4px;">应答数据</div>
-                    <pre id="gwUsageDetailResp" style="margin:0;padding:10px;border-radius:8px;background:var(--glass-3);color:var(--text-1);font-size:12px;white-space:pre-wrap;word-break:break-all;max-height:280px;overflow:auto;"></pre>
-                </div>
-            </div>
-        </div>
         <div class="modal" id="gwCreatedModal">
             <div class="modal-content">
                 <div class="modal-title">创建成功<span class="close-modal" id="gwCreatedClose">×</span></div>
@@ -1077,11 +799,6 @@
                 </div>
                 <div style="color:var(--text-5);font-size:12px;text-align:center;">关闭后可在下方列表点「复制」随时取回明文</div>
             </div>
-        </div>
-
-        <div class="module-box" id="menuManage">
-            <div class="page-title">菜单管理 <span class="admin-badge">仅管理员可见</span></div>
-            <div id="menuManageBody"><!-- 由 Assets/js/menu-manage.js 渲染 --></div>
         </div>
 
         <div class="module-box" id="batchTask">
@@ -1167,30 +884,6 @@
             </div>
         </div>
 
-        <div class="module-box" id="patrol">
-            <div class="page-title">巡检日报
-                <span class="admin-badge" id="patrolRunNow" style="cursor:pointer;">▶ 立即巡检</span>
-                <span class="admin-badge" id="patrolSettingBtn" style="cursor:pointer;">⚙ 日报设置</span>
-            </div>
-            <div class="patrol-status-legend">状态：<span class="patrol-dot ok"></span>正常　<span class="patrol-dot warn"></span>警告　<span class="patrol-dot fail"></span>异常　<span class="patrol-dot unknown"></span>未知</div>
-            <div id="patrolReportList"><div class="welfare-empty">尚未巡检，点上方「立即巡检」</div></div>
-            <div class="cert-card" id="patrolSettingCard" style="display:none;">
-                <div class="cert-card-tit">⚙ 日报设置</div>
-                <div class="cert-form-row">
-                    <select id="patrolHour" style="width:auto;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);"></select>
-                    <select id="patrolChannel" style="width:auto;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);">
-                        <option value="dingtalk">钉钉推送</option><option value="email">邮件推送</option>
-                    </select>
-                    <select id="patrolRobot" style="width:auto;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);display:none;"></select>
-                    <input type="text" id="patrolEmail" placeholder="接收邮箱" style="flex:1;display:none;">
-                </div>
-                <div class="cert-btn-group">
-                    <button class="btn-main" id="patrolSaveSetting">保存设置</button>
-                    <button class="btn-main" id="patrolTestPush" style="color:#38bdf8;">发送测试日报</button>
-                </div>
-            </div>
-        </div>
-
         <div class="module-box" id="loginLog">
             <div class="page-title">登录日志 <span class="admin-badge">管理员可查全部 · 普通用户仅本人</span></div>
             <div style="display:flex;gap:10px;align-items:center;margin-bottom:20px;flex-wrap:wrap;">
@@ -1214,42 +907,6 @@
                 <button class="btn-main" id="llPrev" style="padding:6px 14px;">上一页</button>
                 <span id="llPageInfo" style="font-size:12px;color:#999;"></span>
                 <button class="btn-main" id="llNext" style="padding:6px 14px;">下一页</button>
-            </div>
-        </div>
-
-        <div class="module-box" id="appVersion">
-            <div class="page-title">版本控制 <span class="admin-badge">仅管理员 · 上传 APK 自动解析版本号</span></div>
-
-            <div class="cert-card" id="avUploadCard">
-                <div class="cert-card-tit">上传 APK</div>
-                <input type="file" id="avFileInput" accept=".apk" style="display:none">
-                <div class="cert-btn-group" style="align-items:center;flex-wrap:wrap;gap:10px;">
-                    <button class="btn-main" id="avPickBtn" type="button">选择 APK 文件</button>
-                    <span id="avFileName" style="color:rgba(255,255,255,.75);"></span>
-                </div>
-                <div class="cert-form-row" style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-                    <label style="display:flex;align-items:center;gap:6px;"><input type="radio" name="avForce" value="0" checked> 非强制升级</label>
-                    <label style="display:flex;align-items:center;gap:6px;"><input type="radio" name="avForce" value="1"> 强制升级（不升级退出 App）</label>
-                </div>
-                <input type="text" id="avRemark" placeholder="升级说明（可选）" style="margin-top:12px;width:100%;padding:8px;border-radius:8px;background:var(--glass-3);color:var(--text-1);border:1px solid var(--glass-5);">
-                <div class="cert-btn-group" style="margin-top:12px;">
-                    <button class="btn-main" id="avUploadBtn" type="button">开始上传</button>
-                    <span id="avUploadMsg" style="color:rgba(255,255,255,.75);"></span>
-                </div>
-            </div>
-
-            <div class="cert-card">
-                <div class="cert-card-tit">版本列表 <span id="avCount" class="sql-result-info"></span></div>
-                <table class="data-table">
-                    <thead><tr>
-                        <th width="12%">版本名</th><th width="8%">Code</th><th width="8%">强制</th>
-                        <th width="10%">大小</th><th width="14%">MD5</th><th width="26%">说明</th>
-                        <th width="14%">时间</th><th width="8%">操作</th>
-                    </tr></thead>
-                    <tbody id="avTableBody">
-                        <tr><td colspan="99" style="text-align:center;color:#999;">加载中…</td></tr>
-                    </tbody>
-                </table>
             </div>
         </div>
 
@@ -1310,14 +967,11 @@
 <script src="Assets/js/welfare-md.js?v=2" type="text/javascript"></script>
 <script src="Assets/js/welfare.js?v=7" type="text/javascript"></script>
 <script src="Assets/js/dayinfo.js?v=4" type="text/javascript"></script>
-<script src="Assets/js/menu-manage.js?v=3" type="text/javascript"></script>
 <script src="Assets/js/group-chat.js?v=3" type="text/javascript"></script>
 <script src="Assets/js/javaapi.js?v=3" type="text/javascript"></script>
 <script src="Assets/js/shellscript.js?v=3" type="text/javascript"></script>
 <script src="Assets/js/note.js?v=5" type="text/javascript"></script>
-<script src="Assets/js/patrol.js?v=4" type="text/javascript"></script>
 <script src="Assets/js/loginlog.js?v=2" type="text/javascript"></script>
-<script src="Assets/js/appversion.js?v=1" type="text/javascript"></script>
 <script src="Assets/js/dubbo.js?v=9" type="text/javascript"></script>
 <script src="Assets/js/archive.js?v=3" type="text/javascript"></script>
 <script src="Assets/js/sqltool.js?v=3" type="text/javascript"></script>

@@ -453,14 +453,21 @@ function renderHome() {
         '<div class="h5-alert h5-alert-info">点击下方模块卡片进入对应功能</div>' +
         '<div class="h5-grid">';
     items.forEach(function (m) {
-        html += '<div class="h5-grid-item" data-mod="' + esc(m.key) + '">' +
+        html += '<div class="h5-grid-item" data-mod="' + esc(m.key) + '"' +
+            /* hashUrl 为页面路径（如运维管理台 /api/ops.html）而非 H5 内路由时，挂 data-href 供点击直跳 */
+            (m.key === 'opsConsole' ? ' data-href="' + esc(m.hashUrl) + '"' : '') + '>' +
             '<div class="h5-grid-ico">' + esc(m.icon || '•') + '</div>' +
             '<div class="h5-grid-name">' + esc(m.name) + '</div>' +
             (Number(m.adminOnly) === 1 ? '<div class="h5-grid-badge">管理员</div>' : '') + '</div>';
     });
     html += '</div>';
     $('#page-home').html(html);
-    $('#page-home .h5-grid-item').on('click', function () { goPage($(this).data('mod')); });
+    $('#page-home .h5-grid-item').on('click', function () {
+        /* 运维管理台等外链入口：独立页面（PC 布局），新开页而非 H5 内路由 */
+        var href = $(this).data('href');
+        if (href) { window.open(href); return; }
+        goPage($(this).data('mod'));
+    });
 }
 
 /* ---------------- 我的 ---------------- */

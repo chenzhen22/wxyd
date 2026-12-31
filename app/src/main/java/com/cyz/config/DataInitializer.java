@@ -300,11 +300,10 @@ public class DataInitializer implements ApplicationRunner {
 
             {"batchTask", "desktop", "批次任务", "🗂️", "#/batchTask", "136", "1", "0"},
 
-            {"modelManage", "desktop", "模型管理", "🧩", "#/modelManage", "139", "1", "0"},
-            {"patrol", "desktop", "巡检日报", "🛡️", "#/patrol", "140", "1", "0"},
+            {"opsConsole", "desktop", "运维管理台", "🛠️", "/api/ops.html", "138", "1", "0"},
             {"loginLog", "desktop", "登录日志", "📜", "#/loginLog", "145", "0", "0"},
-            {"menuManage", "desktop", "菜单管理", "🧩", "#/menuManage", "150", "1", "1"},
-            {"appVersion", "desktop", "版本控制", "📦", "#/appVersion", "141", "1", "0"},
+            /* 模型管理/巡检日报/菜单管理/版本控制已迁入运维管理台（opsConsole），
+               原工作台菜单行由 migrateMenuItemsToOpsConsole() 启动时删除 */
             /* message/group 原为底部 tab（hashUrl 空），V4.0 工作台改版后移入工作台网格（存量库走 V31） */
             {"message", "h5", "留言板", "💬", "#/message", "15", "0", "1"},
             {"group", "h5", "群聊", "👥", "#/group", "25", "0", "1"},
@@ -315,8 +314,7 @@ public class DataInitializer implements ApplicationRunner {
 
             {"batchTask", "h5", "批次任务", "🗂️", "#/batchTask", "128", "1", "0"},
 
-            {"modelManage", "h5", "模型管理", "🧩", "#/modelManage", "139", "1", "0"},
-            {"patrol", "h5", "巡检日报", "🛡️", "#/patrol", "130", "1", "0"},
+            {"opsConsole", "h5", "运维管理台", "🛠️", "/api/ops.html", "129", "1", "0"},
             {"loginlog", "h5", "登录日志", "📜", "#/loginlog", "135", "0", "0"},
             {"robot", "h5", "钉钉机器人", "🤖", "#/robot", "140", "0", "0"},
             {"notes", "h5", "记忆笔记", "📝", "#/notes", "150", "0", "0"},
@@ -327,7 +325,8 @@ public class DataInitializer implements ApplicationRunner {
             {"dubbo", "h5", "Dubbo调用", "🔌", "#/dubbo", "200", "0", "0"},
             {"archive", "h5", "归档下载", "📦", "#/archive", "210", "0", "0"},
             {"pdfTool", "h5", "证据材料整理", "📑", "#/pdfTool", "220", "0", "0"},
-            {"menuManage", "h5", "菜单管理", "🧩", "#/menuManage", "230", "1", "1"},
+            /* modelManage/patrol/menuManage/appVersion 的 h5 行同模型管理 desktop 行：
+               已迁入运维管理台（opsConsole），seed 移除 + 启动时 migrateMenuItemsToOpsConsole() 删除 */
     };
 
     /** 存量 menu_config 迁移映射：旧 desktop key → H5 key（旧 menu_config 用 desktop key 两端共用） */
@@ -348,6 +347,9 @@ public class DataInitializer implements ApplicationRunner {
             {"pdfTool", "pdfTool"},
             {"menuManage", "menuManage"},
     };
+
+    /** 已迁入运维管理台（opsConsole）的原工作台菜单 key（desktop 与 h5 行一并清理） */
+    private static final String[] MIGRATED_TO_OPS_KEYS = {"modelManage", "patrol", "menuManage", "appVersion"};
 
     /**
      * V13 未发布前的开发库兜底：幂等给 menu_item 补 deleted 列（软删除，防止删除后重启被 seed/迁移复活）。
@@ -917,6 +919,7 @@ public class DataInitializer implements ApplicationRunner {
                         row[0], row[1], row[2], row[3], row[4],
                         Integer.parseInt(row[5]), Integer.parseInt(row[6]), Integer.parseInt(row[7]));
             }
+            migrateMenuItemsToOpsConsole();
             ensureMenuConfigPlatform();
             if (!menuConfigTableExists()) {
                 // 全新安装未执行 V6：无存量权限可迁移（跳过提示已在 ensureMenuConfigPlatform 打印）
@@ -951,6 +954,29 @@ public class DataInitializer implements ApplicationRunner {
             }
         } catch (Exception e) {
             log.error("[INIT] menu_item 建表/seed 失败（请手动执行 sql/V13__menu_item.sql）：{}", e.getMessage());
+        }
+    }
+
+    /**
+     * 工作台 → 运维管理台菜单迁移：模型管理/巡检日报/菜单管理/版本控制四个模块的
+     * 前端已迁入独立运维台页面（ops.html，菜单行 opsConsole 由上方 seed 幂等补种），
+     * 启动时物理删除 menu_item 中对应 key 的 desktop 与 h5 行（含历史软删行），
+     * 避免工作台/H5 出现指向已迁移模块的死入口。
+     * 物理删除幂等（行不存在时影响行数为 0）；对应 menu_config 权限行不清理（孤儿配置不影响读取）。
+     */
+    private void migrateMenuItemsToOpsConsole() {
+        try {
+            StringBuilder in = new StringBuilder();
+            for (String key : MIGRATED_TO_OPS_KEYS) {
+                if (in.length() > 0) in.append(',');
+                in.append('\'').append(key).append('\'');
+            }
+            int n = jdbcTemplate.update("DELETE FROM menu_item WHERE menu_key IN (" + in + ")");
+            if (n > 0) {
+                log.info("[INIT] 已迁移菜单：删除 {} 行已迁往运维管理台的工作台菜单（{}）", n, String.join("/", MIGRATED_TO_OPS_KEYS));
+            }
+        } catch (Exception e) {
+            log.error("[INIT] 迁往运维管理台的菜单行删除失败（可手动 DELETE）：{}", e.getMessage());
         }
     }
 }

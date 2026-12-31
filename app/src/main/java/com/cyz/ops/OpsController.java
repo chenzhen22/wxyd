@@ -79,6 +79,26 @@ public class OpsController {
         return Result.getInstance();
     }
 
+    /**
+     * 当前登录用户身份（username + role）。
+     * <p>
+     * 唯一不要求管理员身份的 ops 端点（登录由 AuthInterceptor 统一拦截）：
+     * 运维台前端据此在初始化最前面拦截非管理员（role != 0 跳回工作台），
+     * 工作台顶栏「运维台」入口据此按角色显隐。
+     */
+    @GetMapping("whoami")
+    public Result whoami(HttpSession session) {
+        Result result = Result.getInstance();
+        if (session == null || session.getAttribute("userId") == null) {
+            return result.setErrorEnum(ErrorEnum.ERROR000014);
+        }
+        Map<String, Object> body = new HashMap<>();
+        body.put("username", session.getAttribute("username"));
+        body.put("role", session.getAttribute("role"));
+        result.setBody(body);
+        return result;
+    }
+
     /** 总览：应用/MySQL/隧道/系统资源/JVM/保活 聚合状态 */
     @GetMapping("overview")
     public Result overview(HttpSession session) {

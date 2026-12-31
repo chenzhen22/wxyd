@@ -124,10 +124,6 @@ $(function () {
         if (target === "welfare" && window.Welfare) {
             Welfare.init();
         }
-        // 巡检日报模块懒加载
-        if (target === "patrol" && window.Patrol) {
-            Patrol.init();
-        }
         // 登录日志模块懒加载
         if (target === "loginLog" && window.LoginLog) {
             LoginLog.init();
@@ -144,25 +140,11 @@ $(function () {
 
         }
 
-        // 模型管理模块懒加载（仅管理员菜单，管理员专用接口均有服务端守卫）
-
-        if (target === "modelManage" && window.Gateway) {
-
-            Gateway.init();
-
-        }
+        // （巡检日报/模型管理/版本控制/菜单管理已迁入运维管理台 ops.html，懒加载分支随之移除）
 
         // 批次任务模块懒加载（仅管理员）
         if (target === "batchTask" && window.BatchTask) {
             BatchTask.init();
-        }
-        // APK 版本控制模块懒加载（仅管理员）
-        if (target === "appVersion" && window.AppVersion) {
-            AppVersion.init();
-        }
-        // 菜单管理模块懒加载（仅管理员）
-        if (target === "menuManage" && window.MenuManage) {
-            MenuManage.mount($("#menuManageBody")[0]);
         }
         // 各菜单数据懒加载：进入页面不预加载，点到才请求
         if (target === "messageBoard") loadMsg('');
@@ -175,7 +157,13 @@ $(function () {
 
     // 侧栏为动态渲染，用事件委托绑定点击；绑定在 class 上，兼容旧缓存 HTML（老 HTML 无 #menuList id）
     $(".menu-list").on("click", ".menu-item", function () {
-        showPage($(this).data("target"));
+        var t = $(this).data("target");
+        // 运维管理台：独立页面入口（hash_url=/api/ops.html），不走工作台内路由
+        if (t === "opsConsole") {
+            location.href = "ops.html";
+            return;
+        }
+        showPage(t);
     });
 
     // 首页工作台：数据加载与卡片点击由 Assets/js/home.js 接管
@@ -407,6 +395,13 @@ $(function () {
     }, "json").fail(function () {
         renderMenu([]); // 拉取失败：仅保留首页，页面仍可用
     });
+
+    // 运维台入口按角色显隐（非管理员隐藏；opsConsole 菜单行同理由服务端按 admin_only 过滤）
+    $.get("ops/whoami", function (res) {
+        if (res && res.errorCode === "000000" && res.body && res.body.role == 0) {
+            $("#opsEntry").show();
+        }
+    }, "json");
 
     // 浏览器前进/后退、手动改 hash → 路由（未知 key 忽略）
     window.addEventListener("hashchange", function () {

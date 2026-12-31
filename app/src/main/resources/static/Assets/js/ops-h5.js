@@ -1,7 +1,8 @@
 /* ============================================================
    小泽助手 · H5 运维管理台 前端逻辑（移动端）
    - 复用桌面版运维台的 /api/ops/* 接口（相对路径，api-suffix.js 自动追加 .do）
-   - 页签：总览 / 服务 / 日志 / 备份 / 审计（底部 tabbar 切换）
+   - 首页为卡片菜单：总览/服务/日志/备份/审计 + 模型/app版本/菜单/巡检（9 张卡片）
+     后四个模块复用桌面版脚本（gateway.js 等）渲染，DOM 自 ops.html 搬迁
    - 不做关机/部署/终端：手机连不上桌面壳通道 18090；开机走「应急开机页」
      （应用挂掉时由 boot-watch 看门狗在 8090 拉起独立 python 页面，输入 admin 密码开机）
    - 进入页面先验身份 ops/whoami：role != 0 跳回 h5.html；401 跳登录页
@@ -9,10 +10,14 @@
 (function () {
     'use strict';
 
-    var PAGES = ['overview', 'service', 'logs', 'backup', 'audit'];
-    var PAGE_ID = { overview: 'Overview', service: 'Service', logs: 'Logs', backup: 'Backup', audit: 'Audit' };
+    // 卡片菜单为首页；model/appversion/menumanage/patrol 四个模块复用桌面版脚本渲染
+    var PAGES = ['menu', 'overview', 'service', 'logs', 'backup', 'audit',
+                 'model', 'appversion', 'menumanage', 'patrol'];
+    var PAGE_ID = { menu: 'Menu', overview: 'Overview', service: 'Service', logs: 'Logs',
+                    backup: 'Backup', audit: 'Audit', model: 'Model', appversion: 'Appversion',
+                    menumanage: 'Menumanage', patrol: 'Patrol' };
 
-    var currentTab = 'overview';
+    var currentTab = 'menu';
     var started = false;
 
     var timers = { overview: null, service: null, logs: null };
@@ -161,6 +166,15 @@
         clearTimeout(toastTimer);
         toastTimer = setTimeout(function () { $t.attr('class', 'oh-toast'); }, 2600);
     }
+
+    // 迁移模块兼容层：gateway.js 裸调 alterModal；appversion/patrol/menu-manage 依赖
+    // window.toast / alterModal / confirmModal（桌面版由 ops.js 提供，此处对齐语义）
+    window.toast = toast;
+    window.alterModal = function (msg) { toast(String(msg == null ? '' : msg), ''); };
+    window.confirmModal = function (msg, cb) {
+        showConfirm({ title: '确认操作', message: String(msg == null ? '' : msg), danger: true })
+            .then(function (ok) { if (ok && typeof cb === 'function') cb(); });
+    };
 
     // ===================== 弹框（确认 / 确认词输入） =====================
 
@@ -317,6 +331,11 @@
         else if (name === 'logs') { fetchLogs(true).then(scheduleLogs); }
         else if (name === 'backup') { loadBackups(); }
         else if (name === 'audit') { loadAudit(); }
+        // 迁移模块：与桌面版 ops.js switchTab 相同的懒加载方式（重复进入即刷新）
+        else if (name === 'model' && window.Gateway) { Gateway.init(); }
+        else if (name === 'appversion' && window.AppVersion) { AppVersion.init(); }
+        else if (name === 'menumanage' && window.MenuManage) { MenuManage.mount($('#menuManageBody')[0]); }
+        else if (name === 'patrol' && window.Patrol) { Patrol.init(); }
     }
 
     function switchTab(name) {
@@ -815,9 +834,9 @@
     // ===================== 事件绑定 / 初始化 =====================
 
     function goBack() {
-        // 有历史则返回上一页，无历史（直接打开/分享进入）跳 H5 工作台
-        if (history.length > 1) {
-            history.back();
+        // 卡片式导航：子页返回菜单页；已在菜单页则回 H5 工作台
+        if (currentTab !== 'menu') {
+            switchTab('menu');
         } else {
             location.href = 'h5.html';
         }
@@ -826,7 +845,8 @@
     function bindEvents() {
         $('#ohBack').on('click', goBack);
 
-        $('#ohTabbar .oh-tab').on('click', function () {
+        // 卡片菜单导航
+        $('#ohMenuGrid').on('click', '.oh-menu-card', function () {
             switchTab($(this).data('tab'));
         });
 
@@ -887,7 +907,7 @@
     function startConsole() {
         started = true;
         bindEvents();
-        switchTab('overview');
+        switchTab('menu');
     }
 
     $(function () {
@@ -900,6 +920,7 @@
                 return;
             }
             $('#ohUser').text(me.username || '');
+            $('#ohUser2').text(me.username || '');
             startConsole();
         }, function (err) {
             // 401（未登录/会话过期）已由 apiRequest 统一跳登录页，这里不再处理；

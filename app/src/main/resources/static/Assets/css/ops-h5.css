@@ -48,22 +48,43 @@ a { color: var(--accent-2); text-decoration: none; }
 .oh-page.active { display: block; animation: oh-fade .22s ease; }
 @keyframes oh-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-/* ---------- 底部 Tab（5 页签） ---------- */
-.oh-tabbar {
-    flex: 0 0 auto;
-    display: flex;
-    padding-bottom: env(safe-area-inset-bottom);
-    background: var(--glass-3);
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-    border-top: 1px solid var(--border-2);
+/* ---------- 菜单卡片（首页导航，取代底部 tabbar） ---------- */
+.oh-menu-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
 }
-.oh-tab {
-    flex: 1; text-align: center; padding: 8px 0 7px; cursor: pointer;
-    color: var(--text-5); font-size: 11px; user-select: none;
+.oh-menu-card {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    background: var(--glass-2);
+    border: 1px solid var(--border-2);
+    border-radius: 16px;
+    padding: 16px 14px;
+    cursor: pointer; user-select: none;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .12);
+    transition: transform .12s ease, border-color .15s ease;
 }
-.oh-tab .oh-tab-ico { font-size: 20px; display: block; line-height: 1.15; }
-.oh-tab.active { color: var(--accent); }
-.oh-tab.active .oh-tab-ico { transform: translateY(-1px); }
+.oh-menu-card:active { transform: scale(.97); border-color: var(--accent); }
+.oh-menu-ico { font-size: 24px; line-height: 1.2; margin-bottom: 4px; }
+.oh-menu-name { font-size: 15px; font-weight: 600; color: var(--text-1); }
+.oh-menu-sub { font-size: 11px; color: var(--text-5); }
+
+/* ---------- 桌面模块嵌入容器（模型 / app版本 / 菜单 / 巡检） ---------- */
+/* 桌面 DOM 搬迁复用：整体降字号，表格横向滚动，输入控件铺满 */
+.oh-embed { font-size: 13px; min-width: 0; }
+.oh-embed .page-title { font-size: 15px; margin: 0 0 12px; }
+.oh-embed .cert-card { padding: 12px; border-radius: 14px; }
+.oh-embed .mm-head { display: block; }
+.oh-embed .mm-kpis { grid-template-columns: repeat(2, 1fr) !important; }
+.oh-embed .mm-kpi b { font-size: 20px; }
+.oh-embed .mm-table-wrap { max-height: none; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.oh-embed .data-table { min-width: 560px; }
+.oh-embed .data-table th, .oh-embed .data-table td { font-size: 12px; padding: 8px 8px; white-space: nowrap; }
+.oh-embed textarea, .oh-embed input[type="text"], .oh-embed input[type="password"], .oh-embed select {
+    max-width: 100%; box-sizing: border-box;
+}
+.oh-embed .cert-btn-group { flex-wrap: wrap; }
+.oh-embed .oh-menu-note { font-size: 12px; color: var(--text-5); line-height: 1.7; margin: 10px 2px 12px; }
 
 /* ---------- 页签头 / 小字 ---------- */
 .oh-page-head {

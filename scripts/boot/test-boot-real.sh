@@ -9,7 +9,8 @@ echo "[2] 轮询应用健康（最多 100 秒）…"
 for i in $(seq 1 50); do
     sleep 2
     code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 3 "$HOST/api/ops/ping" 2>/dev/null)
-    if [ "$code" != "000" ]; then
+    # 000=连接失败 404=应急开机页占位（它对未知路径返回404）；java 上线后是 200/302/401
+    if [ "$code" != "000" ] && [ "$code" != "404" ]; then
         echo "APP_UP health=$code after=$((i*2))s"
         exit 0
     fi

@@ -1,0 +1,12 @@
+[Unit]
+Description=wxyd Java app auto-start (wait MySQL, then run start.sh)
+After=mysql.service network.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /apps/project/wxyd/boot-run.sh
+RemainAfterExit=yes
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

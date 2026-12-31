@@ -1299,7 +1299,7 @@
         });
         fitAddon = new FitAddon.FitAddon();
         term.loadAddon(fitAddon);
-        term.open($('#termBox')[0]);
+        term.open($('#termHost')[0]);
         fitTerminal();
         term.onData(function (data) {
             if (termWs && termWs.readyState === 1) termWs.send(data);
@@ -1313,6 +1313,12 @@
         // 页签不可见时跳过，避免按 0 尺寸收缩
         if ($('#sec-shell').is(':hidden')) return;
         try {
+            // 终端占满可视区剩余高度（底部留 24px 余量）
+            var top = $('#termBox')[0].getBoundingClientRect().top;
+            var avail = window.innerHeight - top - 24;
+            if (avail > 260) {
+                $('#termBox').css('height', avail + 'px');
+            }
             fitAddon.fit();
             syncTermSize();
         } catch (e) { }

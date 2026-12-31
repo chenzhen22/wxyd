@@ -121,6 +121,13 @@ public class OpsService {
     private long backupTimeoutMs;
     @Value("${wxyd.ops.log-cmd-timeout-ms:10000}")
     private long logCmdTimeoutMs;
+    /** 终端页单次命令默认/最大超时（毫秒）与输出截断上限（字节） */
+    @Value("${wxyd.ops.exec-timeout-ms:30000}")
+    private long execTimeoutMs;
+    @Value("${wxyd.ops.exec-timeout-max:120000}")
+    private long execTimeoutMax;
+    @Value("${wxyd.ops.exec-output-limit:262144}")
+    private int execOutputLimit;
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter FILE_TS = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
@@ -262,6 +269,47 @@ public class OpsService {
             return body;
         }
         throw new IllegalArgumentException("不支持的服务名：" + name + "（仅支持 app/mysql/cloudflared）");
+    }
+
+    /* ==================== WSL 终端 ==================== */
+
+    /**
+     * 终端页执行 bash 命令（管理员用，非交互单次执行）。
+     * 超时可由前端指定（1s ~ exec-timeout-max，默认 exec-timeout-ms）；
+     * 超长输出从头部截断（保留尾部，命令输出尾部通常更有用）。
+     */
+    public Map<String, Object> execShell(String command, String timeoutStr) {
+        if (command == null || command.trim().isEmpty()) {
+            throw new IllegalArgumentException("命令不能为空");
+        }
+        long timeout = execTimeoutMs;
+        if (timeoutStr != null && !timeoutStr.trim().isEmpty()) {
+            try {
+                timeout = Long.parseLong(timeoutStr.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("timeout 参数非法：" + timeoutStr);
+            }
+        }
+        if (timeout < 1000) timeout = 1000;
+        if (timeout > execTimeoutMax) timeout = execTimeoutMax;
+
+        long start = System.currentTimeMillis();
+        CmdResult r = exec(timeout, null, "bash", "-c", command);
+        long costMs = System.currentTimeMillis() - start;
+
+        String output = r.output == null ? "" : r.output;
+        boolean truncated = false;
+        if (output.length() > execOutputLimit) {
+            output = "…（前段输出过长已省略，仅保留尾部）\n" + output.substring(output.length() - execOutputLimit);
+            truncated = true;
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("output", output);
+        body.put("exitCode", r.exitCode);
+        body.put("costMs", costMs);
+        body.put("truncated", truncated);
+        return body;
     }
 
     /* ==================== 日志 ==================== */

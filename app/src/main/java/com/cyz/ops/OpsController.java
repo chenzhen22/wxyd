@@ -1,7 +1,10 @@
 package com.cyz.ops;
 
+import com.cyz.config.Sm4KeyHolder;
 import com.cyz.constant.ErrorEnum;
+import com.cyz.mapper.mysqlMapper.MysqlMapper;
 import com.cyz.pojo.Result;
+import com.cyz.pojo.User;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,6 +45,12 @@ public class OpsController {
     /** 审计列表默认返回条数（上限见 OpsAuditService 的 wxyd.ops.audit-limit-max） */
     @Value("${wxyd.ops.audit-limit-default:100}")
     private int auditLimitDefault;
+
+    @Autowired
+    private MysqlMapper mysqlMapper;
+
+    @Autowired
+    private Sm4KeyHolder sm4KeyHolder;
 
     private boolean notAdmin(HttpSession session) {
         if (session == null) return true;
@@ -242,6 +251,92 @@ public class OpsController {
             }
         }
         result.setBody(auditService.list(limit));
+        return result;
+    }
+
+    /* ==================== WSL 终端 ==================== */
+
+    /** 生成终端 WebSocket 一次性令牌（30 秒有效，用后即焚；签发即视为打开终端，审计 terminal:open） */
+    @GetMapping("terminal-token")
+    public Result terminalToken(HttpSession session) {
+        Result result = Result.getInstance();
+        if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        long start = System.currentTimeMillis();
+        audit(session, "terminal:open", "", "ok", start);
+        Map<String, Object> body = new HashMap<>();
+        body.put("token", OpsTerminalWsServer.newToken());
+        result.setBody(body);
+        return result;
+    }
+
+    /** 在 WSL 后台执行 bash 命令（终端页；body：{"command":"...","timeout":30000}，命令全文入审计） */
+    @PostMapping("shell/exec")
+    public Result shellExec(@RequestBody(required = false) Map<String, Object> raw, HttpSession session) {
+        Result result = Result.getInstance();
+        if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        Map<String, Object> body = body(raw);
+        String command = str(body.get("command"));
+        String timeout = str(body.get("timeout"));
+        long start = System.currentTimeMillis();
+        if (command == null || command.trim().isEmpty()) {
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("命令不能为空");
+            return result;
+        }
+        try {
+            Map<String, Object> r = opsService.execShell(command, timeout);
+            audit(session, "shell:exec",
+                    command.length() > 2000 ? command.substring(0, 2000) : command,
+                    "ok", start);
+            result.setBody(r);
+        } catch (IllegalArgumentException e) {
+            audit(session, "shell:exec", command, "fail", start);
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg(e.getMessage());
+        } catch (Exception e) {
+            audit(session, "shell:exec", command, "fail", start);
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("命令执行失败：" + e.getMessage());
+        }
+        return result;
+    }
+
+    /* ==================== 高危操作密码校验 ==================== */
+
+    /**
+     * 校验当前登录管理员的密码（关机等高危操作的二次确认）。
+     * 复用 queryUserPwdById + SM4 解密比对，不新增 SQL；审计只记结果，绝不记录密码本体。
+     */
+    @PostMapping("verify-password")
+    public Result verifyPassword(@RequestBody(required = false) Map<String, Object> raw, HttpSession session) {
+        Result result = Result.getInstance();
+        if (notAdmin(session)) return result.setErrorEnum(ErrorEnum.ERROR000014);
+        String password = str(body(raw).get("password"));
+        long start = System.currentTimeMillis();
+        try {
+            Object uid = session.getAttribute("userId");
+            long userId = uid instanceof Number ? ((Number) uid).longValue() : 0L;
+            User u = mysqlMapper.queryUserPwdById(userId);
+            if (u == null || u.getPassword() == null) {
+                throw new IllegalArgumentException("当前账号无密码（可能为第三方登录账号），无法校验");
+            }
+            String storedPlain = sm4KeyHolder.decrypt(u.getPassword());
+            if (!storedPlain.equals(password == null ? "" : password)) {
+                throw new IllegalArgumentException("密码错误");
+            }
+            audit(session, "password:verify", "", "ok", start);
+            Map<String, Object> body = new HashMap<>();
+            body.put("verified", true);
+            result.setBody(body);
+        } catch (IllegalArgumentException e) {
+            audit(session, "password:verify", "", "fail", start);
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg(e.getMessage());
+        } catch (Exception e) {
+            audit(session, "password:verify", "", "fail", start);
+            result.setErrorEnum(ErrorEnum.ERROR000015);
+            result.setErrorMsg("密码校验失败：" + e.getMessage());
+        }
         return result;
     }
 

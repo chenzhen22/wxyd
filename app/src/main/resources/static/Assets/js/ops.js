@@ -8,11 +8,14 @@
     'use strict';
 
     var SHELL_BASE = 'http://127.0.0.1:18090';
-    var TABS = ['overview', 'service', 'deploy', 'logs', 'backup', 'audit'];
+    var TABS = ['overview', 'service', 'deploy', 'shell', 'logs', 'backup', 'audit'];
 
     var currentTab = 'overview';
     var shellAvailable = false;
     var powerBusy = false;
+    // 开关机状态：true=已开机（隐藏开机按钮） false=已关机（隐藏关机按钮）。
+    // 页面由应用自身服务，能打开即应用在运行，初始为 true；由总览轮询与开关机任务结果刷新。
+    var appUp = true;
     var powerJob = null;
     var deployJob = null;
 
@@ -174,7 +177,8 @@
             var $input = $('#opsModalInput');
             if (opts.input) {
                 $('#opsModalInputWrap').show();
-                $input.val('').attr('placeholder', opts.placeholder || '');
+                $input.val('').attr('placeholder', opts.placeholder || '')
+                    .attr('type', opts.password ? 'password' : 'text');
             } else {
                 $('#opsModalInputWrap').hide();
             }
@@ -198,16 +202,33 @@
     }
 
     function onModalOk() {
-        if (!modalState) return;
+        if (!modalState || modalState.checking) return;
         var opts = modalState.opts;
         if (opts.input) {
-            var val = String($('#opsModalInput').val() || '').trim();
-            if (opts.expectWord && val !== opts.expectWord) {
+            var val = String($('#opsModalInput').val() || '');
+            if (opts.expectWord && val.trim() !== opts.expectWord) {
                 $('#opsModalError').text('确认词不正确，请输入 ' + opts.expectWord);
                 $('#opsModalInput').trigger('focus');
                 return;
             }
-            closeModal({ ok: true, value: val });
+            // 异步校验（如关机前核对管理员密码）：失败留在弹框内提示，不关闭
+            if (opts.validate) {
+                modalState.checking = true;
+                var $ok = $('#opsModalOk').prop('disabled', true).text(opts.validatingText || '校验中…');
+                $('#opsModalError').text('');
+                opts.validate(val).then(function () {
+                    modalState.checking = false;
+                    $ok.prop('disabled', false).text(opts.okText || '确认');
+                    closeModal({ ok: true, value: val });
+                }, function (err) {
+                    modalState.checking = false;
+                    $ok.prop('disabled', false).text(opts.okText || '确认');
+                    $('#opsModalError').text((err && err.message) || '校验失败');
+                    $('#opsModalInput').trigger('focus').trigger('select');
+                });
+                return;
+            }
+            closeModal({ ok: true, value: opts.expectWord ? val.trim() : val });
         } else {
             closeModal({ ok: true });
         }
@@ -262,6 +283,10 @@
                 handleResult(res, resolve, reject);
             }).fail(function (xhr) {
                 if (xhr && xhr.status === 401) {
+                    // 会话过期 → 回登录页（登录后回跳运维台，已记住密码则自动登录）
+                    setTimeout(function () {
+                        location.href = 'login.html?next=' + encodeURIComponent('ops.html');
+                    }, 800);
                     reject(new Error('未登录或会话过期'));
                     return;
                 }
@@ -343,10 +368,13 @@
         var $start = $('#btnPowerStart');
         var $stop = $('#btnPowerStop');
         var $badge = $('#shellBadge');
+        // 按开关机状态显隐：已开机不显示开机按钮，已关机不显示关机按钮
+        $start.toggle(appUp !== true);
+        $stop.toggle(appUp !== false);
         if (shellAvailable) {
             $badge.text('桌面端已连接').removeClass('off').addClass('on');
             $start.prop('disabled', powerBusy).attr('title', '启动 WSL / MySQL / 应用');
-            $stop.prop('disabled', powerBusy).attr('title', '停止应用并关闭 WSL');
+            $stop.prop('disabled', powerBusy).attr('title', '停止应用并关闭 WSL（需输入管理员密码）');
             $('#deployGate').hide();
         } else {
             $badge.text('非桌面端').removeClass('on').addClass('off');
@@ -372,7 +400,7 @@
         shellRequest('POST', '/shell/power/start', {}, 8000).then(function (res) {
             res = res || {};
             if (res.jobId) {
-                pollPowerJob(res.jobId);
+                pollPowerJob(res.jobId, '开机');
             } else {
                 powerBusy = false;
                 $('#powerStatus').text('');
@@ -387,7 +415,9 @@
         });
     }
 
-    function pollPowerJob(jobId) {
+    /** 开关机任务轮询：label 为「开机」/「关机」，完成后据此刷新电源按钮显隐 */
+    function pollPowerJob(jobId, label) {
+        label = label || '开机';
         powerJob = { jobId: jobId, timer: null };
         function tick() {
             shellRequest('GET', '/shell/job/status?jobId=' + encodeURIComponent(jobId), null, 5000).then(function (st) {
@@ -395,21 +425,23 @@
                 if (st.state === 'running' || !st.state) {
                     var stage = st.stage ? (' · ' + st.stage) : '';
                     var pct = (st.progress != null && st.progress !== '') ? (' ' + st.progress + '%') : '';
-                    $('#powerStatus').text('开机中' + pct + stage);
+                    $('#powerStatus').text(label + '中' + pct + stage);
                     if (powerJob) powerJob.timer = setTimeout(tick, 1000);
                     return;
                 }
                 powerBusy = false;
                 powerJob = null;
                 $('#powerStatus').text('');
-                applyShellState();
                 if (st.state === 'success') {
-                    toast('开机完成', 'ok');
+                    // 开/关机完成：立即刷新电源按钮显隐
+                    appUp = (label !== '关机');
+                    toast(label === '关机' ? '已关机' : '开机完成', 'ok');
                 } else if (st.state === 'rolled_back') {
-                    toast('开机失败（已回滚）', 'err');
+                    toast(label + '失败（已回滚）', 'err');
                 } else {
-                    toast('开机失败：' + (lastLine(st.log) || '请查看桌面端日志'), 'err');
+                    toast(label + '失败：' + (lastLine(st.log) || '请查看桌面端日志'), 'err');
                 }
+                applyShellState();
                 probeShell().then(applyShellState);
                 if (currentTab === 'overview') loadOverview();
                 if (currentTab === 'service') loadServices();
@@ -418,31 +450,46 @@
                 powerJob = null;
                 $('#powerStatus').text('');
                 applyShellState();
-                toast('无法获取开机进度：' + err.message, 'err');
+                toast('无法获取' + label + '进度：' + err.message, 'err');
             });
         }
         tick();
     }
 
+    /** 关机二次确认：后端比对当前登录管理员的密码（SM4 解密比对，不落日志） */
+    function verifyAdminPassword(pwd) {
+        return apiPost('ops/verify-password', { password: pwd == null ? '' : pwd }).then(function (body) {
+            if (!body || body.verified !== true) throw new Error('密码校验未通过');
+        });
+    }
+
     function onPowerStop() {
         if (!shellAvailable || powerBusy) return;
-        showConfirm({
+        openModal({
             title: '关机确认',
-            message: '将停止应用、MySQL、公网隧道并关闭 WSL，公网访问将中断。确认关机？',
+            message: '将停止应用、MySQL、公网隧道并关闭 WSL，公网访问将中断。请输入管理员密码确认关机。',
             okText: '确认关机',
-            danger: true
-        }).then(function (ok) {
-            if (!ok) return;
+            danger: true,
+            input: true,
+            password: true,
+            placeholder: '请输入管理员密码',
+            validate: verifyAdminPassword,
+            validatingText: '密码校验中…'
+        }).then(function (r) {
+            if (!r || !r.ok) return;
             powerBusy = true;
             applyShellState();
             $('#powerStatus').text('关机中…');
-            shellRequest('POST', '/shell/power/stop', {}, 8000).then(function () {
-                toast('关机指令已下发', 'ok');
-                setTimeout(function () {
+            shellRequest('POST', '/shell/power/stop', {}, 8000).then(function (res) {
+                res = res || {};
+                if (res.jobId) {
+                    pollPowerJob(res.jobId, '关机');
+                } else {
                     powerBusy = false;
                     $('#powerStatus').text('');
-                    probeShell().then(applyShellState);
-                }, 2500);
+                    applyShellState();
+                    toast('关机指令已下发', 'ok');
+                }
             }, function (err) {
                 powerBusy = false;
                 $('#powerStatus').text('');
@@ -552,11 +599,18 @@
             && tunnel.publicOk === true && keeper.up === true;
         setHealth(healthy ? 'ok' : 'err', healthy ? '全部正常' : '存在异常');
 
+        // 开关机状态（决定顶部电源按钮显隐）
+        appUp = (app.up === true);
+        applyShellState();
+
         $('#ovUpdatedAt').text('更新于 ' + nowClock());
         overviewLoadedOnce = true;
     }
 
     function renderOverviewError(err) {
+        // 总览拉取失败：应用可能已关机/重启中，显示开机按钮（恢复后轮询会自动纠正）
+        appUp = false;
+        applyShellState();
         setHealth('idle', '检测异常');
         $('#ovUpdatedAt').text('刷新失败（' + nowClock() + '）：' + err.message);
         if (!overviewLoadedOnce) {
@@ -1205,9 +1259,126 @@
         if (tab === 'overview') enterOverview();
         else if (tab === 'service') enterService();
         else if (tab === 'deploy') enterDeploy();
+        else if (tab === 'shell') enterShell();
         else if (tab === 'logs') enterLogs();
         else if (tab === 'backup') loadBackups();
         else if (tab === 'audit') enterAudit();
+    }
+
+    // ===================== 终端（交互式 WSL bash，xterm.js） =====================
+
+    var term = null;
+    var fitAddon = null;
+    var termWs = null;
+    var termConnecting = false;
+    var RESIZE_PREFIX = '\u0000RES:';
+
+    function setTermState(text, cls) {
+        var $s = $('#termState').text(text).removeClass('term-on term-off term-idle');
+        if (cls) $s.addClass(cls);
+    }
+
+    function updateTermBtn() {
+        var connected = termWs && termWs.readyState === 1;
+        $('#btnTermToggle').text(connected ? '断开' : '连接');
+    }
+
+    function ensureTerm() {
+        if (term) return;
+        term = new Terminal({
+            cursorBlink: true,
+            fontSize: 14,
+            fontFamily: 'Consolas, "Microsoft YaHei Mono", "Courier New", monospace',
+            scrollback: 5000,
+            theme: {
+                background: '#0d1117',
+                foreground: '#e6edf3',
+                cursor: '#7ee787',
+                selectionBackground: '#264f78'
+            }
+        });
+        fitAddon = new FitAddon.FitAddon();
+        term.loadAddon(fitAddon);
+        term.open($('#termBox')[0]);
+        fitTerminal();
+        term.onData(function (data) {
+            if (termWs && termWs.readyState === 1) termWs.send(data);
+        });
+        $(window).on('resize', fitTerminal);
+        term.writeln('\u001b[90m（WSL 交互式终端，支持 vim / top 等全屏程序）\u001b[0m');
+    }
+
+    function fitTerminal() {
+        if (!term || !fitAddon) return;
+        // 页签不可见时跳过，避免按 0 尺寸收缩
+        if ($('#sec-shell').is(':hidden')) return;
+        try {
+            fitAddon.fit();
+            syncTermSize();
+        } catch (e) { }
+    }
+
+    function syncTermSize() {
+        if (termWs && termWs.readyState === 1 && term) {
+            termWs.send(RESIZE_PREFIX + term.rows + ',' + term.cols + '\n');
+        }
+    }
+
+    function connectTerm() {
+        if (termWs && termWs.readyState === 1) return;
+        if (termConnecting) return;
+        ensureTerm();
+        termConnecting = true;
+        setTermState('连接中…', 'term-idle');
+        apiGet('ops/terminal-token').then(function (t) {
+            if (!t || !t.token) throw new Error('获取令牌失败');
+            var url = new URL('terminal-ws?token=' + encodeURIComponent(t.token), location.href);
+            url.protocol = (location.protocol === 'https:') ? 'wss:' : 'ws:';
+            termWs = new WebSocket(url.toString());
+            termWs.binaryType = 'arraybuffer';
+            termWs.onopen = function () {
+                termConnecting = false;
+                setTermState('已连接', 'term-on');
+                updateTermBtn();
+                syncTermSize();
+                term.focus();
+            };
+            termWs.onmessage = function (ev) {
+                if (ev.data instanceof ArrayBuffer) {
+                    term.write(new Uint8Array(ev.data));
+                } else {
+                    term.write(String(ev.data));
+                }
+            };
+            termWs.onclose = function () {
+                termConnecting = false;
+                termWs = null;
+                setTermState('已断开', 'term-off');
+                updateTermBtn();
+            };
+            termWs.onerror = function () { };
+        }, function (err) {
+            termConnecting = false;
+            setTermState('未连接', 'term-off');
+            updateTermBtn();
+            toast('终端连接失败：' + err.message, 'err');
+        });
+    }
+
+    function disconnectTerm() {
+        if (termWs && termWs.readyState === 1) {
+            termWs.close();
+        }
+    }
+
+    function enterShell() {
+        ensureTerm();
+        updateTermBtn();
+        // 切到页签时自适应尺寸并自动连接
+        setTimeout(function () {
+            fitTerminal();
+            if (!termWs || termWs.readyState !== 1) connectTerm();
+        }, 60);
     }
 
     // ===================== 事件绑定 & 初始化 =====================
@@ -1311,13 +1482,66 @@
             onRestoreBackup($(this).attr('data-file') || '');
         });
 
+        // 终端
+        $('#btnTermToggle').on('click', function () {
+            if (termWs && termWs.readyState === 1) {
+                disconnectTerm();
+            } else {
+                connectTerm();
+            }
+        });
+
         // 审计
         $('#btnRefreshAudit').on('click', function () {
             loadAudit();
         });
     }
 
+    // ===================== 主题 =====================
+
+    var THEMES = ['dark', 'light', 'eyecare', 'techblue', 'orange', 'pink', 'system'];
+
+    function systemTheme() {
+        return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    }
+
+    function applyTheme(theme) {
+        if (THEMES.indexOf(theme) < 0) theme = 'dark';
+        document.documentElement.setAttribute('data-theme', theme === 'system' ? systemTheme() : theme);
+        $('#themeSelect').val(theme);
+        try { localStorage.setItem('wxyd-theme', theme); } catch (e) { }
+    }
+
+    function initTheme() {
+        // 「跟随系统」时随系统配色实时切换
+        var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+        var onSysChange = function () {
+            if ($('#themeSelect').val() === 'system') applyTheme('system');
+        };
+        if (mq) {
+            if (mq.addEventListener) mq.addEventListener('change', onSysChange);
+            else if (mq.addListener) mq.addListener(onSysChange);
+        }
+        $('#themeSelect').on('change', function () {
+            var theme = $(this).val();
+            applyTheme(theme);
+            // 立即本地生效，再异步保存到当前用户
+            apiPost('user/updateTheme', { theme: theme }).catch(function () { });
+        });
+        // 以服务端保存的主题为准（localStorage 仅用于首屏防闪烁）
+        apiGet('user/theme').then(function (t) {
+            applyTheme(t || 'dark');
+        }, function () {
+            var saved = null;
+            try { saved = localStorage.getItem('wxyd-theme'); } catch (e) { }
+            applyTheme(saved || 'dark');
+        });
+    }
+
+    // ===================== 初始化 =====================
+
     $(function () {
+        initTheme();
         bindEvents();
         switchTab('overview');
         probeShell().then(function () {

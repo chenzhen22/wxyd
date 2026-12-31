@@ -37,6 +37,20 @@ $script:webView2Error = ''
 $script:webReady = $false
 $script:startAppUp = $false
 
+# ---------- 任务栏独立 AppUserModelID：避免任务栏图标/归组跟随宿主 powershell.exe ----------
+if (-not ('XiaozeNative.Shell32' -as [type])) {
+    try {
+        Add-Type -Namespace XiaozeNative -Name Shell32 -MemberDefinition @'
+[DllImport("shell32.dll")]
+public static extern void SetCurrentProcessExplicitAppUserModelID(string AppID);
+'@
+    } catch { }
+}
+try {
+    # 必须在第一个窗口显示之前调用
+    [XiaozeNative.Shell32]::SetCurrentProcessExplicitAppUserModelID('Xiaoze.Helper.Console')
+} catch { }
+
 # ---------- 共享状态（主线程 / HttpListener Runspace / Job Worker Runspace 共用） ----------
 # jobs: 任务表；busy: 单任务串行标志；pendingJob: 待执行任务；queueEvent: 唤醒 worker
 # navigateTarget: 后台任务请求 UI 线程导航的目标（'ops' | 'offline'）
@@ -52,6 +66,8 @@ $script:state = [hashtable]::Synchronized(@{
     navigateTarget = $null
     pubUp          = $false
     pubAt          = [DateTime]::MinValue
+    # wslOff=true 表示已关机：状态轮询不再调用 wsl.exe，避免把刚关掉的 WSL 又唤醒
+    wslOff         = $false
     stop           = $false
 })
 
@@ -309,9 +325,13 @@ $workerScript = {
         return $LASTEXITCODE
     }
 
-    function Start-KeeperWindow {
-        # 注意：Start-Process 会把参数数组用空格拼接，含空格的命令需自带双引号
-        Start-Process -FilePath 'wsl.exe' -ArgumentList '-d', 'Ubuntu', '-e', 'bash', '-c', '"exec sleep infinity"' -WindowStyle Minimized
+    function Start-Keeper($job) {
+        # 用 systemd 瞬时单元运行保活进程（挂在 WSL 的 PID 1 下）：
+        # 不弹 wsl.exe 窗口，也不会因 wsl.exe 会话退出而被回收
+        $bash = 'systemctl reset-failed wxyd-keeper >/dev/null 2>&1; ' +
+                'systemd-run --unit=wxyd-keeper --description="wxyd WSL keeper" /bin/sleep infinity >/dev/null 2>&1; ' +
+                'sleep 1; echo "keeper: $(systemctl is-active wxyd-keeper)"'
+        return (Invoke-WslBash $job $bash)
     }
 
     function Wait-Health {
@@ -394,9 +414,14 @@ $workerScript = {
 
     # ---------- 开机任务 ----------
     function Invoke-PowerStart($job) {
+        [System.Threading.Monitor]::Enter($state.lock)
+        try { $state.wslOff = $false } finally { [System.Threading.Monitor]::Exit($state.lock) }
         Set-Stage $job '启动 WSL 保活' 5
-        Add-JobLog $job '启动 WSL 保活窗口(最小化)...'
-        try { Start-KeeperWindow } catch { Add-JobLog $job ("[警告] 保活窗口启动失败: " + $_.Exception.Message) }
+        Add-JobLog $job '启动 WSL 保活(后台运行，无窗口)...'
+        try {
+            $kc = Start-Keeper $job
+            if ($kc -ne 0) { Add-JobLog $job ("[警告] 保活启动退出码 " + $kc) }
+        } catch { Add-JobLog $job ("[警告] 保活启动失败: " + $_.Exception.Message) }
 
         Set-Stage $job '等待 MySQL' 10
         Add-JobLog $job '等待 MySQL(3306) 就绪...'
@@ -435,13 +460,42 @@ $workerScript = {
 
     # ---------- 关机任务 ----------
     function Invoke-PowerStop($job) {
+        # 先置关机标记：此后状态轮询不再调用 wsl.exe，避免把刚关闭的 WSL 重新唤醒
+        [System.Threading.Monitor]::Enter($state.lock)
+        try { $state.wslOff = $true } finally { [System.Threading.Monitor]::Exit($state.lock) }
         Set-Stage $job '停止应用' 20
         Add-JobLog $job '停止应用...'
-        [void](Invoke-WslBash $job "pkill -f 'app-1.0.0.jar' || true")
+        [void](Invoke-WslBash $job "pkill -f 'app-1.0.0.jar' || true; systemctl stop wxyd-keeper >/dev/null 2>&1 || true")
         Set-Stage $job '关闭 WSL' 60
         Add-JobLog $job '关闭 WSL(含 MySQL/隧道/保活)...'
         & wsl.exe --shutdown 2>&1 | ForEach-Object { Add-JobLog $job ("  " + [string]$_) }
-        Start-Sleep -Seconds 3
+        # 等待发行版真正退出（wsl --shutdown 是异步的；--list --running 不会唤醒 WSL）
+        $running = @()
+        $deadline = (Get-Date).AddSeconds(20)
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 800
+            $running = @()
+            try {
+                $running = @(& wsl.exe --list --running --quiet 2>$null | ForEach-Object {
+                    $s = ([string]$_).Replace("`0", '').Trim()
+                    if ($s) { $s }
+                })
+            } catch { }
+            if ($running.Count -eq 0) { break }
+        }
+        # 兜底清理残留的 wsl.exe 进程（保活/会话），确保 WSL 完全停止
+        try {
+            $left = @(Get-Process -Name 'wsl' -ErrorAction SilentlyContinue)
+            if ($left.Count -gt 0) {
+                foreach ($p in $left) { try { $p.Kill() } catch { } }
+                Add-JobLog $job ("已清理残留 wsl.exe 进程 " + $left.Count + " 个")
+            }
+        } catch { }
+        if ($running.Count -gt 0) {
+            Add-JobLog $job ("[警告] 仍有运行中的 WSL 发行版: " + ($running -join ', '))
+        } else {
+            Add-JobLog $job 'WSL 已停止'
+        }
         Add-JobLog $job '已全部关机。'
         Set-JobFields $job @{ state = 'success'; stage = '完成'; progress = 100; endedAt = (Get-Date).ToString('o') }
         Set-Navigate 'offline'
@@ -669,6 +723,8 @@ $serverScript = {
 
     function Get-KeeperUp {
         try {
+            # 已关机状态：直接返回 false，不执行任何 wsl 命令（否则 wsl -d Ubuntu 会把 WSL 唤醒）
+            if ($state.wslOff) { return $false }
             $running = @(Get-WslRunning)
             if ($running -notcontains 'Ubuntu') { return $false }
             $bash = 'pgrep -f "sleep infinity" >/dev/null 2>&1'
@@ -932,6 +988,26 @@ function Test-PortMain([int]$port) {
 # 启动前先探测 8090：UP 进运维台，DOWN 进离线开机页
 $script:startAppUp = Test-PortMain 8090
 
+# ---------- 窗体图标：从 ico 文件字节加载（比 ExtractAssociatedIcon 更可靠），任务栏/标题栏/托盘共用 ----------
+function Get-XiaozeIcon {
+    try {
+        $icoPath = Join-Path $PSScriptRoot 'wxyd-niu-art2.ico'
+        if (Test-Path $icoPath) {
+            $bytes = [System.IO.File]::ReadAllBytes($icoPath)
+            $ms = New-Object System.IO.MemoryStream(, $bytes)
+            return New-Object System.Drawing.Icon($ms)
+        }
+    } catch { }
+    return $null
+}
+
+function Set-AppIcon {
+    try {
+        $ico = Get-XiaozeIcon
+        if ($ico) { $form.Icon = $ico }
+    } catch { }
+}
+
 # ---------- 窗体 ----------
 $form = New-Object System.Windows.Forms.Form
 $form.Text = '小泽助手 · 运维管理台'
@@ -941,7 +1017,8 @@ $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'Sizable'
 $form.BackColor = [System.Drawing.Color]::FromArgb(28, 30, 38)
 try {
-    $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon("$PSScriptRoot\wxyd-niu-art2.ico")
+    $ico = Get-XiaozeIcon
+    if ($ico) { $form.Icon = $ico }
 } catch { }
 
 # 降级提示层（WebView2 初始化失败时显示）
@@ -1053,6 +1130,8 @@ $webInitTimer.Add_Tick({
             $script:webReady = $true
             $script:webInitStage = 2
             $webInitTimer.Stop()
+            # WebView2 加载页面后会用站点 favicon 覆盖窗口图标，导航完成时重设一次本应用图标
+            try { $webView.CoreWebView2.add_NavigationCompleted({ Set-AppIcon }) } catch { }
             if ($script:startAppUp) {
                 Navigate-ToOps
             } elseif ($script:listenerOk) {

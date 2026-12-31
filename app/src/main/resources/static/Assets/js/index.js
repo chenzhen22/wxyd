@@ -416,11 +416,11 @@ $(function () {
     });
 });
 
-// 退出登录：销毁会话并跳转登录页
+// 退出登录：销毁会话并跳转登录页（带 logout 标记，登录页据此跳过记住密码的自动登录）
 function doLogout() {
     $.ajax({
         url: "logout", type: "post",
-        complete: function () { location.href = "login.html"; }
+        complete: function () { location.href = "login.html?logout=1"; }
     });
 }
 

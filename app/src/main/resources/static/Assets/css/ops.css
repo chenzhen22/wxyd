@@ -7,6 +7,26 @@
 /* ===== 顶部条补充 ===== */
 .ops-header { gap: 16px; }
 
+/* 交互式终端容器（xterm.js）：固定高度、终端底色不随主题变化 */
+.term-box {
+    height: 480px;
+    padding: 8px 10px 14px;   /* 底部多留白，避免最后一行（提示符行）被盖住 */
+    border-radius: 12px;
+    background: #0d1117;
+    border: 1px solid var(--stroke-2, rgba(255, 255, 255, .14));
+    overflow: hidden;
+}
+.term-box .xterm { height: 100%; }
+.term-box .xterm-viewport { background: transparent !important; }
+/* 视口滚动条收窄、隐藏横向滚动条（横向滚动条会盖住最后一行） */
+.term-box .xterm-viewport::-webkit-scrollbar { width: 8px; }
+.term-box .xterm-viewport::-webkit-scrollbar:horizontal { display: none; }
+.term-box .xterm-viewport::-webkit-scrollbar-thumb { background: rgba(255,255,255,.18); border-radius: 4px; }
+#termState.term-on { color: var(--ok-fg, #4ade80); }
+#termState.term-off { color: var(--text-6, rgba(255, 255, 255, .55)); }
+#termState.term-idle { color: var(--text-6, rgba(255, 255, 255, .55)); }
+
+
 .ops-header-right {
     display: flex;
     align-items: center;

@@ -3,11 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta content="width=device-width,initial-scale=1.0" name="viewport">
-    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="favicon.ico" type="image/x-icon">
     <title>小泽助手 · 运维管理台</title>
     <link href="Assets/css/admin.css?v=202612292" rel="stylesheet" type="text/css">
-    <link href="Assets/css/ops.css?v=1" rel="stylesheet" type="text/css">
-    <!-- 进入页面前先套用已保存主题，避免闪烁 -->
+    <link href="Assets/css/xterm.min.css" rel="stylesheet" type="text/css">
+    <link href="Assets/css/ops.css?v=3" rel="stylesheet" type="text/css">    <!-- 进入页面前先套用已保存主题，避免闪烁 -->
     <script>
         (function () {
             try {
@@ -23,7 +23,9 @@
     </script>
     <script src="Assets/js/jquery-3.7.1.min.js" type="text/javascript"></script>
     <script src="Assets/js/api-suffix.js?v=1" type="text/javascript"></script>
-    <script src="Assets/js/ops.js?v=1" type="text/javascript"></script>
+    <script src="Assets/js/xterm.min.js" type="text/javascript"></script>
+    <script src="Assets/js/xterm-addon-fit.min.js" type="text/javascript"></script>
+    <script src="Assets/js/ops.js?v=4" type="text/javascript"></script>
 </head>
 <body>
 <div class="blob blob1"></div>
@@ -35,6 +37,19 @@
         <div class="top-logo">小泽助手 · 运维管理台</div>
     </div>
     <div class="ops-header-right">
+        <a class="btn-cancel ops-btn-sm ops-link-btn" href="api.html" title="进入小泽助手工作台">进入工作台</a>
+        <div class="theme-switch">
+            <label for="themeSelect">主题</label>
+            <select id="themeSelect" class="theme-select">
+                <option value="dark">暗色（默认）</option>
+                <option value="light">亮色</option>
+                <option value="eyecare">护眼绿</option>
+                <option value="techblue">科技蓝</option>
+                <option value="orange">活力橙</option>
+                <option value="pink">少女粉</option>
+                <option value="system">跟随系统</option>
+            </select>
+        </div>
         <div class="ops-health" id="healthPill" title="全局健康状态（每 4 秒刷新）">
             <span class="ops-dot idle" id="healthDot"></span>
             <span id="healthText">检测中…</span>
@@ -52,6 +67,7 @@
             <li class="menu-item active" data-tab="overview"><i>◉</i>总览</li>
             <li class="menu-item" data-tab="service"><i>⚙</i>服务</li>
             <li class="menu-item" data-tab="deploy"><i>↑</i>部署</li>
+            <li class="menu-item" data-tab="shell"><i>&gt;_</i>终端</li>
             <li class="menu-item" data-tab="logs"><i>≡</i>日志</li>
             <li class="menu-item" data-tab="backup"><i>▤</i>备份</li>
             <li class="menu-item" data-tab="audit"><i>◷</i>审计</li>
@@ -236,6 +252,20 @@
                         </tbody>
                     </table>
                 </div>
+            </div>
+        </section>
+
+        <!-- ===================== 终端（交互式） ===================== -->
+        <section class="ops-section" id="sec-shell">
+            <div class="ops-section-head">
+                <div class="page-title">终端</div>
+                <div class="ops-section-actions">
+                    <span class="ops-muted" id="termState">未连接</span>
+                    <button class="btn-cancel ops-btn-sm" id="btnTermToggle" type="button">断开</button>
+                </div>
+            </div>
+            <div class="ops-section-body">
+                <div id="termBox" class="term-box"></div>
             </div>
         </section>
 

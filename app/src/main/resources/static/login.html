@@ -162,6 +162,11 @@
             <input id="loginPwd" type="password" placeholder="密码">
         </div>
 
+        <label style="display:flex;align-items:center;gap:8px;margin:-6px 0 14px;font-size:13px;color:rgba(255,255,255,.85);cursor:pointer;text-shadow:0 1px 6px rgba(0,0,0,.7);user-select:none;">
+            <input id="rememberPwd" type="checkbox" checked style="accent-color:#a78bfa;width:15px;height:15px;cursor:pointer;">
+            记住密码（30 天内自动登录）
+        </label>
+
         <button class="btn-login" onclick="doLogin()">登 录</button>
 
         <div class="oauth-sep"><span>或</span></div>
@@ -217,6 +222,35 @@ if (NEXT_URL !== "api.html") {
         if (h) $(this).attr("href", h.replace("redirect=/api/api.html", "redirect=" + NEXT_URL));
     });
 }
+/* 记住密码（30 天）：本地保存用户名+密码（base64），应用重启会话失效后自动登录回跳原页面 */
+var REMEMBER_KEY = "wxyd-remember-login";
+var REMEMBER_DAYS = 30;
+
+function saveRemember(u, p) {
+    try {
+        localStorage.setItem(REMEMBER_KEY, JSON.stringify({
+            u: u,
+            p: btoa(unescape(encodeURIComponent(p))),
+            exp: Date.now() + REMEMBER_DAYS * 24 * 3600 * 1000
+        }));
+    } catch (e) { }
+}
+
+function loadRemember() {
+    try {
+        var o = JSON.parse(localStorage.getItem(REMEMBER_KEY) || "null");
+        if (o && o.u && o.p && o.exp && Date.now() < o.exp) {
+            return { u: o.u, p: decodeURIComponent(escape(atob(o.p))) };
+        }
+        localStorage.removeItem(REMEMBER_KEY);
+    } catch (e) { }
+    return null;
+}
+
+function clearRemember() {
+    try { localStorage.removeItem(REMEMBER_KEY); } catch (e) { }
+}
+
 function doLogin(){
     var u=$("#loginUser").val(),p=$("#loginPwd").val();
     if(!u||!p){$("#loginTip").text("请输入用户名/邮箱和密码");return;}
@@ -226,8 +260,15 @@ function doLogin(){
         data:JSON.stringify({body:{username:u,password:p}}),
         success:function(data){
             $(".btn-login").attr("disabled",false).text("登 录");
-            if(data.errorCode=="000000"){location.href=NEXT_URL;}
-            else{$("#loginOverlay").removeClass("show");$("#loginTip").text(data.errorMsg);}
+            if(data.errorCode=="000000"){
+                if($("#rememberPwd").prop("checked")){ saveRemember(u,p); } else { clearRemember(); }
+                location.href=NEXT_URL;
+            }
+            else{
+                clearRemember();  /* 密码已失效，避免自动登录死循环 */
+                $("#loginOverlay").removeClass("show");
+                $("#loginTip").text(data.errorMsg);
+            }
         },error:function(){
             $(".btn-login").attr("disabled",false).text("登 录");
             $("#loginOverlay").removeClass("show");
@@ -236,6 +277,21 @@ function doLogin(){
 }
 /* 回车提交 */
 $(document).keydown(function(e){ if(e.which==13) doLogin(); });
+/* 启动时：已记住且未过期 → 预填并自动登录（仅自动尝试一次，失败已清凭证不会循环）。
+   ?logout=1（主动退出）不自动登录，但仍预填方便换号 */
+(function () {
+    var saved = loadRemember();
+    if (!saved) return;
+    $("#loginUser").val(saved.u);
+    $("#loginPwd").val(saved.p);
+    $("#rememberPwd").prop("checked", true);
+    if (new URLSearchParams(location.search).has("logout")) return;
+    setTimeout(function () {
+        if (!$("#loginTip").text() && !$("#loginOverlay").hasClass("show")) {
+            doLogin();
+        }
+    }, 200);
+})();
 </script>
 </body>
 </html>

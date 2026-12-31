@@ -72,10 +72,10 @@
             <li class="menu-item active" data-tab="overview"><i>◉</i>总览</li>
             <li class="menu-item" data-tab="service"><i>⚙</i>服务</li>
             <li class="menu-item" data-tab="deploy"><i>↑</i>部署</li>
-            <li class="menu-item" data-tab="modelManage"><i>🧩</i>模型管理</li>
-            <li class="menu-item" data-tab="appVersion"><i>📦</i>版本控制</li>
-            <li class="menu-item" data-tab="menuManage"><i>🧭</i>菜单管理</li>
-            <li class="menu-item" data-tab="patrol"><i>🛡️</i>巡检日报</li>
+            <li class="menu-item" data-tab="modelManage"><i>🧩</i>模型</li>
+            <li class="menu-item" data-tab="appVersion"><i>📦</i>app版本</li>
+            <li class="menu-item" data-tab="menuManage"><i>🧭</i>菜单</li>
+            <li class="menu-item" data-tab="patrol"><i>🛡️</i>巡检</li>
             <li class="menu-item" data-tab="shell"><i>&gt;_</i>终端</li>
             <li class="menu-item" data-tab="logs"><i>≡</i>日志</li>
             <li class="menu-item" data-tab="backup"><i>▤</i>备份</li>
@@ -308,7 +308,7 @@
 
             <div class="mm-head">
                 <div>
-                    <div class="mm-title">模型管理 <span class="mm-tag">仅管理员</span></div>
+                    <div class="mm-title">模型 <span class="mm-tag">仅管理员</span></div>
                     <div class="mm-sub">上游账号、模型路由、用户 Key 与调用用量</div>
                 </div>
                 <div class="mm-actions">
@@ -538,7 +538,7 @@
         <!-- ===================== 版本控制（自工作台 api.html 迁入，由 appversion.js 渲染） ===================== -->
         <section class="ops-section" id="sec-appVersion">
             <div id="appVersion">
-                <div class="page-title">版本控制 <span class="admin-badge">仅管理员 · 上传 APK 自动解析版本号</span></div>
+                <div class="page-title">app版本 <span class="admin-badge">仅管理员 · 上传 APK 自动解析版本号</span></div>
 
                 <div class="cert-card" id="avUploadCard">
                     <div class="cert-card-tit">上传 APK</div>
@@ -576,13 +576,13 @@
 
         <!-- ===================== 菜单管理（自工作台 api.html 迁入，由 menu-manage.js 渲染） ===================== -->
         <section class="ops-section" id="sec-menuManage">
-            <div class="page-title">菜单管理 <span class="admin-badge">仅管理员可见</span></div>
+            <div class="page-title">菜单 <span class="admin-badge">仅管理员可见</span></div>
             <div id="menuManageBody"><!-- 由 Assets/js/menu-manage.js 渲染 --></div>
         </section>
 
         <!-- ===================== 巡检日报（自工作台 api.html 迁入，由 patrol.js 渲染） ===================== -->
         <section class="ops-section" id="sec-patrol">
-            <div class="page-title">巡检日报
+            <div class="page-title">巡检
                 <span class="admin-badge" id="patrolRunNow" style="cursor:pointer;">▶ 立即巡检</span>
                 <span class="admin-badge" id="patrolSettingBtn" style="cursor:pointer;">⚙ 日报设置</span>
             </div>

@@ -205,6 +205,18 @@ window.addEventListener("pageshow", function (e) { if (e.persisted) $("#loginOve
     else if (p === "neterror") $("#loginTip").text("无法连接 GitHub：服务器出网被拦截或未配置代理，请联系管理员");
     else if (p === "disabled") $("#loginTip").text("GitHub 登录未配置，请使用密码登录");
 })();
+/* 登录后回跳地址（由 AuthInterceptor 重定向时带上 ?next=/api/ops.html） */
+var NEXT_URL = (function () {
+    var n = new URLSearchParams(location.search).get("next") || "";
+    if (n && n.charAt(0) === "/" && n.charAt(1) !== "/" && n.indexOf("login.html") === -1) return n;
+    return "api.html";
+})();
+if (NEXT_URL !== "api.html") {
+    $(".btn-github,.btn-gitee").each(function () {
+        var h = $(this).attr("href");
+        if (h) $(this).attr("href", h.replace("redirect=/api/api.html", "redirect=" + NEXT_URL));
+    });
+}
 function doLogin(){
     var u=$("#loginUser").val(),p=$("#loginPwd").val();
     if(!u||!p){$("#loginTip").text("请输入用户名/邮箱和密码");return;}
@@ -214,7 +226,7 @@ function doLogin(){
         data:JSON.stringify({body:{username:u,password:p}}),
         success:function(data){
             $(".btn-login").attr("disabled",false).text("登 录");
-            if(data.errorCode=="000000"){location.href="api.html";}
+            if(data.errorCode=="000000"){location.href=NEXT_URL;}
             else{$("#loginOverlay").removeClass("show");$("#loginTip").text(data.errorMsg);}
         },error:function(){
             $(".btn-login").attr("disabled",false).text("登 录");

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.cyz.mapper.mysqlMapper.OpsMapper">
+
+	<!-- 运维管理台操作审计写入 -->
+	<insert id="insertAudit">
+		insert into `ops_audit` (`user_id`,`username`,`action`,`params`,`result`,`cost_ms`)
+		values (#{userId},#{username},#{action},#{params},#{result},#{costMs})
+	</insert>
+
+	<!-- 审计列表（时间格式在 SQL 内统一为 yyyy-MM-dd HH:mm:ss） -->
+	<resultMap id="auditMap" type="java.util.LinkedHashMap">
+		<result column="id" property="id"/>
+		<result column="username" property="username"/>
+		<result column="action" property="action"/>
+		<result column="params" property="params"/>
+		<result column="result" property="result"/>
+		<result column="cost_ms" property="costMs"/>
+		<result column="created_at" property="createdAt"/>
+	</resultMap>
+
+	<select id="listAudit" resultMap="auditMap">
+		select `id`,`username`,`action`,`params`,`result`,`cost_ms`,
+		       date_format(`created_at`,'%Y-%m-%d %H:%i:%s') as `created_at`
+		from `ops_audit`
+		order by `id` desc
+		limit #{limit}
+	</select>
+
+	<!-- 数据库探活 -->
+	<select id="ping" resultType="java.lang.Integer">
+		select 1
+	</select>
+
+	<!-- ops_audit 建表自检 -->
+	<select id="countAuditTable" resultType="int">
+		select count(*) from information_schema.TABLES
+		where TABLE_SCHEMA = DATABASE() and TABLE_NAME = 'ops_audit'
+	</select>
+
+	<!-- ops_audit 幂等建表 -->
+	<update id="createAuditTable">
+		CREATE TABLE IF NOT EXISTS `ops_audit` (
+			`id` BIGINT NOT NULL AUTO_INCREMENT,
+			`user_id` BIGINT NULL COMMENT '操作人用户 id',
+			`username` VARCHAR(64) NULL COMMENT '操作人用户名',
+			`action` VARCHAR(64) NULL COMMENT '操作动作，如 restart:app / backup:run',
+			`params` VARCHAR(2000) NULL COMMENT '脱敏后的参数',
+			`result` VARCHAR(16) NULL COMMENT 'ok | fail',
+			`cost_ms` INT NULL COMMENT '耗时毫秒',
+			`created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (`id`),
+			KEY `idx_created` (`created_at`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='运维管理台操作审计'
+	</update>
+
+</mapper>

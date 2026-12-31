@@ -2,6 +2,7 @@ package com.cyz.config;
 
 import com.cyz.mapper.mysqlMapper.MysqlMapper;
 import com.cyz.mapper.mysqlMapper.NoteIndexMapper;
+import com.cyz.mapper.mysqlMapper.OpsMapper;
 import com.cyz.note.service.NoteDataService;
 import com.cyz.pojo.User;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,9 @@ public class DataInitializer implements ApplicationRunner {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private OpsMapper opsMapper;
+
     @Value("${wxyd.admin.username:admin}")
     private String adminUsername;
 
@@ -56,6 +60,7 @@ public class DataInitializer implements ApplicationRunner {
         ensureWbGatewayTables();
         ensureBatchTaskTable();
         ensureDubboRequestTable();
+        ensureOpsAuditTable();
         ensureMenuItems();
         int count = mysqlMapper.countUsers();
         if (count > 0) {
@@ -720,6 +725,24 @@ public class DataInitializer implements ApplicationRunner {
             log.info("[INIT] 已执行迁移：创建 dubbo_request 表（Dubbo 调用请求按用户/目录存储）");
         } catch (Exception e) {
             log.error("[INIT] dubbo_request 建表失败（请手动建表）：{}", e.getMessage());
+        }
+    }
+
+    /**
+     * 运维管理台审计表 ops_audit：记录重启/清日志/备份/恢复等写操作。
+     * SQL 见 mapper/OpsMapper.xml（countAuditTable / createAuditTable）。
+     * 幂等建表；失败仅提示，不阻断启动（审计写入本身也是尽力而为）。
+     */
+    private void ensureOpsAuditTable() {
+        try {
+            if (opsMapper.countAuditTable() > 0) {
+                log.info("[INIT] ops_audit 表已存在，跳过建表");
+                return;
+            }
+            opsMapper.createAuditTable();
+            log.info("[INIT] 已执行迁移：创建 ops_audit 表（运维管理台操作审计）");
+        } catch (Exception e) {
+            log.error("[INIT] ops_audit 建表失败（请手动建表）：{}", e.getMessage());
         }
     }
 

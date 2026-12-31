@@ -53,6 +53,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/batch/**",
                         "/loginLog/**",
                         "/app/**",
+                        // 运维管理台（/api/ops/**）：登录 + 管理员校验（OpsController 内二次校验 role==0）
+                        "/ops/**", "/ops.html",
                         "/approveUser", "/rejectUser", "/deleteUser",
                         "/queryMessage", "/addMessage", "/delMessage"
                 )

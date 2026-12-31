@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta content="width=device-width,initial-scale=1.0" name="viewport">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <title>小泽助手 · 运维管理台</title>
+    <link href="Assets/css/admin.css?v=202612292" rel="stylesheet" type="text/css">
+    <link href="Assets/css/ops.css?v=1" rel="stylesheet" type="text/css">
+    <!-- 进入页面前先套用已保存主题，避免闪烁 -->
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem("wxyd-theme");
+                if (t === "system") {
+                    t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? "dark" : "light";
+                }
+                if (t === "light" || t === "dark") {
+                    document.documentElement.setAttribute("data-theme", t);
+                }
+            } catch (e) {}
+        })();
+    </script>
+    <script src="Assets/js/jquery-3.7.1.min.js" type="text/javascript"></script>
+    <script src="Assets/js/api-suffix.js?v=1" type="text/javascript"></script>
+    <script src="Assets/js/ops.js?v=1" type="text/javascript"></script>
+</head>
+<body>
+<div class="blob blob1"></div>
+<div class="blob blob2"></div>
+<div class="blob blob3"></div>
+
+<header class="top-header ops-header">
+    <div class="ops-header-left">
+        <div class="top-logo">小泽助手 · 运维管理台</div>
+    </div>
+    <div class="ops-header-right">
+        <div class="ops-health" id="healthPill" title="全局健康状态（每 4 秒刷新）">
+            <span class="ops-dot idle" id="healthDot"></span>
+            <span id="healthText">检测中…</span>
+        </div>
+        <span class="ops-shell-badge" id="shellBadge">检测桌面端…</span>
+        <span class="ops-power-status" id="powerStatus"></span>
+        <button class="ops-power-btn" id="btnPowerStart" type="button" disabled title="请通过桌面端小泽助手操作">开机</button>
+        <button class="ops-power-btn danger" id="btnPowerStop" type="button" disabled title="请通过桌面端小泽助手操作">关机</button>
+    </div>
+</header>
+
+<div class="wrap-container">
+    <aside class="left-sidebar">
+        <ul class="menu-list" id="opsMenu">
+            <li class="menu-item active" data-tab="overview"><i>◉</i>总览</li>
+            <li class="menu-item" data-tab="service"><i>⚙</i>服务</li>
+            <li class="menu-item" data-tab="deploy"><i>↑</i>部署</li>
+            <li class="menu-item" data-tab="logs"><i>≡</i>日志</li>
+            <li class="menu-item" data-tab="backup"><i>▤</i>备份</li>
+            <li class="menu-item" data-tab="audit"><i>◷</i>审计</li>
+        </ul>
+    </aside>
+
+    <main class="main-content">
+        <!-- ===================== 总览 ===================== -->
+        <section class="ops-section active" id="sec-overview">
+            <div class="ops-section-head">
+                <div class="page-title">总览</div>
+                <div class="ops-section-actions">
+                    <span class="ops-muted" id="ovUpdatedAt"></span>
+                    <button class="btn-cancel ops-btn-sm" id="btnRefreshOverview" type="button">刷新</button>
+                </div>
+            </div>
+
+            <div class="ops-cards">
+                <div class="ops-card" id="cardWsl">
+                    <div class="ops-card-head">
+                        <span class="ops-dot idle" data-role="dot"></span>
+                        <span class="ops-card-title">WSL</span>
+                        <span class="ops-card-state" data-role="state">检测中</span>
+                    </div>
+                    <div class="ops-card-main" data-role="main">—</div>
+                    <div class="ops-card-sub" data-role="sub">—</div>
+                </div>
+                <div class="ops-card" id="cardMysql">
+                    <div class="ops-card-head">
+                        <span class="ops-dot idle" data-role="dot"></span>
+                        <span class="ops-card-title">MySQL</span>
+                        <span class="ops-card-state" data-role="state">检测中</span>
+                    </div>
+                    <div class="ops-card-main" data-role="main">—</div>
+                    <div class="ops-card-sub" data-role="sub">—</div>
+                </div>
+                <div class="ops-card" id="cardTunnel">
+                    <div class="ops-card-head">
+                        <span class="ops-dot idle" data-role="dot"></span>
+                        <span class="ops-card-title">公网隧道</span>
+                        <span class="ops-card-state" data-role="state">检测中</span>
+                    </div>
+                    <div class="ops-card-main" data-role="main">—</div>
+                    <div class="ops-card-sub" data-role="sub">—</div>
+                </div>
+                <div class="ops-card" id="cardApp">
+                    <div class="ops-card-head">
+                        <span class="ops-dot idle" data-role="dot"></span>
+                        <span class="ops-card-title">应用</span>
+                        <span class="ops-card-state" data-role="state">检测中</span>
+                    </div>
+                    <div class="ops-card-main" data-role="main">—</div>
+                    <div class="ops-card-sub" data-role="sub">—</div>
+                </div>
+            </div>
+
+            <div class="ops-panel">
+                <div class="ops-panel-title">系统资源</div>
+                <div class="ops-metrics">
+                    <div class="ops-metric">
+                        <div class="ops-metric-label">CPU</div>
+                        <div class="ops-metric-value" id="resCpu">—</div>
+                        <div class="ops-bar"><div class="ops-bar-fill" id="resCpuBar"></div></div>
+                    </div>
+                    <div class="ops-metric">
+                        <div class="ops-metric-label">内存</div>
+                        <div class="ops-metric-value" id="resMem">—</div>
+                        <div class="ops-bar"><div class="ops-bar-fill" id="resMemBar"></div></div>
+                    </div>
+                    <div class="ops-metric">
+                        <div class="ops-metric-label">磁盘</div>
+                        <div class="ops-metric-value" id="resDisk">—</div>
+                        <div class="ops-bar"><div class="ops-bar-fill" id="resDiskBar"></div></div>
+                    </div>
+                    <div class="ops-metric">
+                        <div class="ops-metric-label">JVM 堆</div>
+                        <div class="ops-metric-value" id="resHeap">—</div>
+                        <div class="ops-bar"><div class="ops-bar-fill" id="resHeapBar"></div></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="ops-panel">
+                <div class="ops-panel-title">最近事件 <small>审计日志最近 10 条</small></div>
+                <div class="ops-table-wrap">
+                    <table class="data-table ops-table">
+                        <thead>
+                        <tr>
+                            <th style="width:180px">时间</th>
+                            <th style="width:140px">用户</th>
+                            <th>操作</th>
+                            <th style="width:90px">结果</th>
+                        </tr>
+                        </thead>
+                        <tbody id="ovEvents">
+                        <tr><td colspan="4" class="ops-empty">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== 服务 ===================== -->
+        <section class="ops-section" id="sec-service">
+            <div class="ops-section-head">
+                <div class="page-title">服务</div>
+                <div class="ops-section-actions">
+                    <span class="ops-muted" id="svcUpdatedAt"></span>
+                    <button class="btn-cancel ops-btn-sm" id="btnRefreshService" type="button">刷新</button>
+                </div>
+            </div>
+            <div class="ops-table-wrap">
+                <table class="data-table ops-table">
+                    <thead>
+                    <tr>
+                        <th>服务</th>
+                        <th style="width:110px">状态</th>
+                        <th style="width:100px">PID</th>
+                        <th style="width:170px">运行时长</th>
+                        <th>详情</th>
+                        <th style="width:110px">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="svcBody">
+                    <tr><td colspan="6" class="ops-empty">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="ops-hint">重启应用会中断服务约 15–30 秒，页面会自动刷新状态；WSL 保活进程由桌面端维护，不在此重启。</div>
+        </section>
+
+        <!-- ===================== 部署 ===================== -->
+        <section class="ops-section" id="sec-deploy">
+            <div class="ops-section-head">
+                <div class="page-title">部署</div>
+                <div class="ops-section-actions">
+                    <button class="btn-cancel ops-btn-sm" id="btnRefreshDeploy" type="button">刷新</button>
+                </div>
+            </div>
+
+            <div class="ops-banner warn" id="deployGate" style="display:none;">
+                请通过桌面端小泽助手操作（当前为浏览器访问，桌面端通道不可用；部署与回滚已禁用）
+            </div>
+
+            <div class="ops-panel">
+                <div class="ops-panel-title">当前版本</div>
+                <div id="deployCurrent" class="ops-current"><span class="ops-muted">加载中…</span></div>
+            </div>
+
+            <div class="ops-panel ops-deploy-action">
+                <button class="ops-deploy-btn" id="btnDeploy" type="button" disabled title="请通过桌面端小泽助手操作">一键部署</button>
+                <button class="btn-cancel" id="btnRollbackPrev" type="button" disabled title="请通过桌面端小泽助手操作">回滚上一版</button>
+                <span class="ops-muted ops-deploy-hint">构建 → 备份旧版 → 拷贝 → 重启 → 健康检查（失败自动回滚）</span>
+            </div>
+
+            <div class="ops-banner err" id="deployBanner" style="display:none;"></div>
+
+            <div class="ops-panel" id="deployJobPanel" style="display:none;">
+                <div class="ops-panel-title">部署进度 <span class="ops-job-state" id="jobState"></span></div>
+                <div class="ops-job-stage">
+                    <span id="jobStage">—</span>
+                    <span id="jobPercent">0%</span>
+                </div>
+                <div class="ops-bar ops-bar-lg"><div class="ops-bar-fill" id="jobBar" style="width:0%"></div></div>
+                <pre class="ops-log ops-job-log" id="jobLog"></pre>
+            </div>
+
+            <div class="ops-panel">
+                <div class="ops-panel-title">版本历史 <small>releases 目录</small></div>
+                <div class="ops-table-wrap">
+                    <table class="data-table ops-table">
+                        <thead>
+                        <tr>
+                            <th style="width:190px">时间</th>
+                            <th>文件</th>
+                            <th style="width:120px">大小</th>
+                            <th style="width:100px">操作</th>
+                        </tr>
+                        </thead>
+                        <tbody id="deployHistory">
+                        <tr><td colspan="4" class="ops-empty">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== 日志 ===================== -->
+        <section class="ops-section" id="sec-logs">
+            <div class="ops-section-head">
+                <div class="page-title">日志</div>
+            </div>
+            <div class="ops-toolbar">
+                <label class="ops-field">来源
+                    <select id="logSource">
+                        <option value="app">应用 app</option>
+                        <option value="mysql">MySQL</option>
+                        <option value="cloudflared">隧道 cloudflared</option>
+                    </select>
+                </label>
+                <label class="ops-field">级别
+                    <select id="logLevel">
+                        <option value="">全部</option>
+                        <option value="ERROR">ERROR</option>
+                        <option value="WARN">WARN</option>
+                        <option value="INFO">INFO</option>
+                    </select>
+                </label>
+                <input id="logKeyword" type="text" placeholder="关键字" autocomplete="off">
+                <label class="ops-field">行数
+                    <select id="logTail">
+                        <option value="100">100</option>
+                        <option value="200" selected>200</option>
+                        <option value="500">500</option>
+                    </select>
+                </label>
+                <button class="btn-main ops-btn-sm" id="btnLogQuery" type="button">查询</button>
+                <label class="ops-switch" title="开启后每 1.5 秒自动刷新，不打断当前输入与选择">
+                    <input type="checkbox" id="logAuto" checked>
+                    <span class="ops-switch-track"></span>
+                    <span class="ops-switch-label">自动刷新</span>
+                </label>
+                <a class="btn-cancel ops-btn-sm ops-link-btn" id="btnLogDownload" href="ops/logs/download" download>下载</a>
+                <button class="btn-cancel ops-btn-sm ops-btn-danger" id="btnLogClear" type="button">清空</button>
+            </div>
+            <div class="ops-log-meta">
+                <span id="logMeta">—</span>
+                <span class="ops-muted">清空仅作用于应用日志 nohup.out</span>
+            </div>
+            <pre class="ops-log" id="logView"></pre>
+        </section>
+
+        <!-- ===================== 备份 ===================== -->
+        <section class="ops-section" id="sec-backup">
+            <div class="ops-section-head">
+                <div class="page-title">备份</div>
+                <div class="ops-section-actions">
+                    <button class="btn-cancel ops-btn-sm" id="btnRefreshBackup" type="button">刷新</button>
+                </div>
+            </div>
+
+            <div class="ops-panel ops-backup-info">
+                <div class="ops-backup-meta">
+                    <div><span>备份目录</span><b id="backupDir">—</b></div>
+                    <div><span>保留份数</span><b id="backupKeep">—</b></div>
+                </div>
+                <button class="btn-main" id="btnBackupRun" type="button">立即备份</button>
+            </div>
+
+            <div class="ops-table-wrap">
+                <table class="data-table ops-table">
+                    <thead>
+                    <tr>
+                        <th style="width:190px">时间</th>
+                        <th>文件</th>
+                        <th style="width:120px">大小</th>
+                        <th style="width:100px">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="backupBody">
+                    <tr><td colspan="4" class="ops-empty">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="ops-hint">恢复前会自动备份当前库；恢复需输入确认词 RESTORE。</div>
+        </section>
+
+        <!-- ===================== 审计 ===================== -->
+        <section class="ops-section" id="sec-audit">
+            <div class="ops-section-head">
+                <div class="page-title">审计</div>
+                <div class="ops-section-actions">
+                    <span class="ops-muted" id="auditUpdatedAt"></span>
+                    <button class="btn-cancel ops-btn-sm" id="btnRefreshAudit" type="button">刷新</button>
+                </div>
+            </div>
+            <div class="ops-table-wrap">
+                <table class="data-table ops-table">
+                    <thead>
+                    <tr>
+                        <th style="width:180px">时间</th>
+                        <th style="width:130px">用户</th>
+                        <th style="width:160px">操作</th>
+                        <th>参数</th>
+                        <th style="width:80px">结果</th>
+                        <th style="width:100px">耗时</th>
+                    </tr>
+                    </thead>
+                    <tbody id="auditBody">
+                    <tr><td colspan="6" class="ops-empty">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</div>
+
+<!-- 页面内通用弹框（确认 / 输入确认词） -->
+<div class="modal ops-modal" id="opsModal">
+    <div class="modal-content">
+        <div class="modal-title">
+            <span id="opsModalTitle">提示</span>
+            <span class="close-modal" id="opsModalClose">×</span>
+        </div>
+        <div class="ops-modal-msg" id="opsModalMsg"></div>
+        <div class="form-item" id="opsModalInputWrap" style="display:none;">
+            <input id="opsModalInput" type="text" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="ops-modal-error" id="opsModalError"></div>
+        <div class="modal-btn-group">
+            <button class="btn-cancel" id="opsModalCancel" type="button">取消</button>
+            <button class="btn-primary" id="opsModalOk" type="button">确认</button>
+        </div>
+    </div>
+</div>
+</body>
+</html>
